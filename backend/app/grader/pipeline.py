@@ -1,0 +1,211 @@
+"""Full grading pipeline: run -> (repair) -> measure -> review -> score."""
+from __future__ import annotations
+
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+from ..config import settings
+from ..problems import TIERS, Problem
+from . import llm as llm_mod
+from .complexity import classify
+from .diffing import edit_stats, unified
+from .sandbox import run_harness
+from .sanitize import sanitize
+
+GROWTH_MIN_PASS_RATIO = 0.5
+
+
+def build_job(problem: Problem) -> dict:
+    return {
+        "entry": problem.entry,
+        "checker": problem.checker,
+        "tests": problem.tests(),
+        "test_timeout": 5.0,
+        "growth_min_pass_ratio": GROWTH_MIN_PASS_RATIO,
+        "growth": {
+            "gen_source": problem.gen_source, "seed": 1234,
+            "start_n": problem.start_n, "max_n": problem.max_n,
+            "repeats": 3, "run_timeout": 4.0, "stop_seconds": 0.15, "budget_seconds": 12.0,
+        },
+    }
+
+
+def _pass_ratio(report: dict) -> float:
+    tests = report.get("tests") or []
+    if report.get("fatal") or not tests:
+        return 0.0
+    return sum(t["passed"] for t in tests) / len(tests)
+
+
+def _failure_text(report: dict) -> str:
+    if report.get("fatal"):
+        return report["fatal"]["error"]
+    failed = [t for t in report["tests"] if not t["passed"]][:3]
+    return "\n".join(
+        f"- input {t['input']}: expected {t['expected']}, got {t['got'] if t['error'] is None else t['error']}"
+        for t in failed)
+
+
+def _efficiency_points(complexity: dict | None, target: int, weight: float) -> tuple[float, str]:
+    if not complexity or complexity.get("tier") is None:
+        return 0.0, "Could not measure growth (solution did not run correctly on enough tests)."
+    tier, label = complexity["tier"], complexity["label"]
+    if tier <= target:
+        return weight, f"Measured {label}, which meets the target of {TIERS[target]} or better."
+    if tier == target + 1:
+        return round(weight / 3, 2), f"Measured {label}: brute-force speed (target {TIERS[target]} or better)."
+    return 0.0, f"Measured {label}: much slower than the target {TIERS[target]}."
+
+
+def _repair_penalty(ratio: float) -> float:
+    limit = settings.minor_repair_max_ratio
+    if ratio <= limit / 3:
+        return 1.0
+    if ratio <= 2 * limit / 3:
+        return 2.0
+    return 3.0
+
+
+def _review(model, problem: Problem, code: str) -> dict:
+    sanitized, parsed = sanitize(code, problem.entry)
+    raw = model.complete_json(llm_mod.RUBRIC_SYSTEM, llm_mod.rubric_prompt(problem, sanitized))
+    by_id = {c.get("id"): c for c in raw.get("criteria", []) if isinstance(c, dict)}
+    criteria, got, possible = [], 0.0, 0
+    for c in problem.rubric:
+        item = by_id.get(c.id, {})
+        try:
+            score = float(item.get("score", 0))
+        except (TypeError, ValueError):
+            score = 0.0
+        score = max(0.0, min(float(c.points), score))  # never trust the model's arithmetic
+        criteria.append({"id": c.id, "description": c.description, "max": c.points,
+                         "score": score, "reason": str(item.get("reason", ""))})
+        got += score
+        possible += c.points
+    return {"criteria": criteria, "fraction": got / possible if possible else 0.0,
+            "approach": str(raw.get("approach", "")), "summary": str(raw.get("summary", "")),
+            "sanitized_code": sanitized, "parsed": parsed}
+
+
+def grade(problem: Problem, code: str, model=None, use_default_model: bool = True) -> dict:
+    t0 = time.perf_counter()
+    if model is None and use_default_model:
+        model = llm_mod.default_model()
+    weights = settings.weights
+    job = build_job(problem)
+
+    original = run_harness(code, job)
+    original_ratio = _pass_ratio(original)
+    notes: list[str] = []
+
+    pool = ThreadPoolExecutor(max_workers=2)
+    review_future = None
+    # The review can start at once unless the code does not even parse (then we review the fix).
+    if model is not None and not original.get("fatal"):
+        review_future = pool.submit(_review, model, problem, code)
+
+    repair = {"needed": original_ratio < 1.0, "attempted": False}
+    effective, effective_code = original, code
+    if repair["needed"] and model is not None:
+        repair["attempted"] = True
+        try:
+            out = model.complete_json(llm_mod.REPAIR_SYSTEM,
+                                      llm_mod.repair_prompt(problem, code, _failure_text(original)))
+            fixed = str(out.get("fixed_code", "")).strip("\n") + "\n"
+            stats = edit_stats(code, fixed)
+            rerun = run_harness(fixed, job)
+            rerun_ratio = _pass_ratio(rerun)
+            minor = stats["ratio"] <= settings.minor_repair_max_ratio and rerun_ratio > original_ratio
+            repair.update({
+                "fixed_code": fixed, "changes": str(out.get("changes", "")), "diff": unified(code, fixed),
+                **stats, "fixed_pass_ratio": rerun_ratio, "minor": minor,
+                "penalty": _repair_penalty(stats["ratio"]) if minor else 0.0,
+            })
+            if minor:
+                effective, effective_code = rerun, fixed
+            elif rerun_ratio > original_ratio:
+                notes.append(f"Making it pass needed changes to {stats['ratio']:.0%} of the code, "
+                             "so this counts as a logic error, not a slip.")
+        except llm_mod.LLMError as e:
+            repair["error"] = str(e)
+
+    if model is not None and review_future is None:
+        review_future = pool.submit(_review, model, problem, effective_code)
+
+    # --- correctness and efficiency come from measurement, not opinion ---------------
+    eff_ratio = _pass_ratio(effective)
+    correctness = round(weights.correctness * eff_ratio, 2)
+    growth = effective.get("growth")
+    complexity = None
+    if growth and growth.get("status") == "ok":
+        complexity = classify(growth["points"], growth.get("timed_out_at"))
+        complexity["points"] = growth["points"]
+    elif growth:
+        complexity = {"tier": None, "label": "error", "note": growth.get("error"), "points": growth.get("points", [])}
+    efficiency, eff_detail = _efficiency_points(complexity, problem.target_tier, weights.efficiency)
+    if eff_ratio < GROWTH_MIN_PASS_RATIO:
+        efficiency, eff_detail = 0.0, "Not measured: fewer than half the tests pass."
+
+    # --- logic comes from the rubric review of sanitized code -----------------------
+    logic_block = {"available": False}
+    logic = 0.0
+    if review_future is not None:
+        try:
+            review = review_future.result()
+            logic = round(weights.logic * review["fraction"], 2)
+            logic_block = {"available": True, **review}
+        except llm_mod.LLMError as e:
+            logic_block = {"available": False, "error": str(e)}
+    pool.shutdown(wait=False)
+
+    penalty = repair.get("penalty", 0.0)
+    max_score = weights.total
+    if logic_block["available"]:
+        raw_total = correctness + efficiency + logic - penalty
+    else:
+        # Without the reviewer, rescale the measured parts to the full mark.
+        measured_max = weights.correctness + weights.efficiency
+        raw_total = (correctness + efficiency) * max_score / measured_max - penalty
+        notes.append("Logic review skipped (no OpenAI key or the request failed); "
+                     "score rescaled from correctness and efficiency only.")
+    score = round(max(0.0, min(max_score, raw_total)), 1)
+
+    verdict = _verdict(score, max_score, original_ratio, repair, complexity, problem.target_tier)
+    return {
+        "problem_id": problem.id,
+        "score": score, "max_score": max_score, "verdict": verdict,
+        "breakdown": {
+            "correctness": {"score": correctness, "max": weights.correctness,
+                            "detail": f"{eff_ratio:.0%} of tests pass"
+                                      + (" after the minimal fix" if effective is not original else "") + "."},
+            "efficiency": {"score": efficiency, "max": weights.efficiency, "detail": eff_detail},
+            "logic": {"score": logic if logic_block["available"] else None, "max": weights.logic,
+                      "detail": logic_block.get("approach") or logic_block.get("error") or "Not reviewed."},
+            "penalty": {"score": -penalty, "detail": (
+                f"Small slip: the fix changed {repair.get('changed_tokens', 0)} of "
+                f"{repair.get('total_tokens', 0)} tokens." if penalty else "No deduction.")},
+        },
+        "tests": original.get("tests", []),
+        "fatal": original.get("fatal"),
+        "fixed_tests": effective.get("tests") if effective is not original else None,
+        "complexity": complexity,
+        "target": TIERS[problem.target_tier],
+        "repair": repair,
+        "logic": logic_block,
+        "notes": notes,
+        "sandbox": original.get("sandbox"),
+        "elapsed_s": round(time.perf_counter() - t0, 2),
+    }
+
+
+def _verdict(score, max_score, original_ratio, repair, complexity, target) -> str:
+    tier = (complexity or {}).get("tier")
+    if original_ratio == 1.0 and tier is not None and tier <= target:
+        return "Correct and efficient"
+    if repair.get("minor"):
+        return "Right idea, small slip"
+    if original_ratio == 1.0 and tier is not None and tier > target:
+        return "Correct, but brute force"
+    if score >= 0.5 * max_score:
+        return "Partially correct"
+    return "Needs work"
