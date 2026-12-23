@@ -96,13 +96,14 @@ def _imported_names(tree: ast.AST) -> set[str]:
     return names
 
 
-def sanitize(code: str, entry: str) -> tuple[str, bool]:
+def sanitize(code: str, entry: str = "") -> tuple[str, bool]:
     """Return (sanitized_code, parsed_ok)."""
     try:
         tree = ast.parse(code)
     except SyntaxError:
         return strip_comments(code), False
-    renamer = _Renamer(keep={entry} | _imported_names(tree))
+    keep = ({entry} if entry else set()) | _imported_names(tree)
+    renamer = _Renamer(keep=keep)
     tree = renamer.visit(tree)
     ast.fix_missing_locations(tree)
     for node in ast.walk(tree):  # empty bodies left by removed strings

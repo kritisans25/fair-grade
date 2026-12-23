@@ -5,19 +5,19 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from ..config import settings
-from ..problems import TIERS, Problem
 from . import llm as llm_mod
 from .complexity import classify
 from .diffing import edit_stats, unified
 from .sandbox import run_harness
 from .sanitize import sanitize
+from .spec import TIERS, QuestionSpec
 
 GROWTH_MIN_PASS_RATIO = 0.5
 
 
-def build_job(problem: Problem) -> dict:
-    return {
-        "entry": problem.entry,
+def build_job(problem: QuestionSpec, language: str | None = None) -> dict:
+    job = {
+        "language": language or problem.language,
         "checker": problem.checker,
         "tests": problem.tests(),
         "test_timeout": 5.0,
@@ -25,9 +25,13 @@ def build_job(problem: Problem) -> dict:
         "growth": {
             "gen_source": problem.gen_source, "seed": 1234,
             "start_n": problem.start_n, "max_n": problem.max_n,
-            "repeats": 3, "run_timeout": 4.0, "stop_seconds": 0.15, "budget_seconds": 12.0,
+            "repeats": 3, "startup_runs": 10,
+            "run_timeout": 10.0, "stop_seconds": 0.50, "budget_seconds": 24.0,
         },
     }
+    if problem.check_source:
+        job["check_source"] = problem.check_source
+    return job
 
 
 def _pass_ratio(report: dict) -> float:
@@ -66,8 +70,8 @@ def _repair_penalty(ratio: float) -> float:
     return 3.0
 
 
-def _review(model, problem: Problem, code: str) -> dict:
-    sanitized, parsed = sanitize(code, problem.entry)
+def _review(model, problem: QuestionSpec, code: str) -> dict:
+    sanitized, parsed = sanitize(code)
     raw = model.complete_json(llm_mod.RUBRIC_SYSTEM, llm_mod.rubric_prompt(problem, sanitized))
     by_id = {c.get("id"): c for c in raw.get("criteria", []) if isinstance(c, dict)}
     criteria, got, possible = [], 0.0, 0
@@ -87,7 +91,7 @@ def _review(model, problem: Problem, code: str) -> dict:
             "sanitized_code": sanitized, "parsed": parsed}
 
 
-def grade(problem: Problem, code: str, model=None, use_default_model: bool = True) -> dict:
+def grade(problem: QuestionSpec, code: str, model=None, use_default_model: bool = True) -> dict:
     t0 = time.perf_counter()
     if model is None and use_default_model:
         model = llm_mod.default_model()

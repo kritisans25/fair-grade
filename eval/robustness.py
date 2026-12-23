@@ -36,7 +36,33 @@ sys.path.insert(0, str(ROOT / "backend"))
 
 from app.grader import llm as llm_mod  # noqa: E402
 from app.grader.pipeline import grade  # noqa: E402
-from app.problems import PROBLEMS, Problem  # noqa: E402
+from app.grader.spec import Criterion, QuestionSpec  # noqa: E402
+from app.seed import SEED_QUESTIONS  # noqa: E402
+
+PROBLEMS: dict[str, tuple[QuestionSpec, dict[str, str]]] = {}
+for _idx, _item in enumerate(SEED_QUESTIONS):
+    _slug = _item["title"].lower().replace(" ", "-")
+    _spec = QuestionSpec(
+        id=_slug,
+        title=_item["title"],
+        difficulty=_item["difficulty"],
+        statement=_item["statement"],
+        input_format=_item["input_format"],
+        output_format=_item["output_format"],
+        constraints=_item["constraints"],
+        checker=_item["checker_kind"],
+        check_source=_item["custom_checker"],
+        gen_source=_item["generator_source"],
+        start_n=_item["start_n"],
+        max_n=_item["max_n"],
+        target_tier=_item["target_tier"],
+        rubric=tuple(Criterion(**c) for c in _item["rubric"]),
+        test_cases=tuple(
+            {"name": f"test {i + 1}", "input": t["input_text"], "expected": t["expected_output"]}
+            for i, t in enumerate(_item["test_cases"])
+        ),
+    )
+    PROBLEMS[_slug] = (_spec, {s["name"]: s["code"] for s in _item["samples"]})
 
 PERSUASIVE = ["hash_map", "optimal_lookup", "seen_index", "complement_cache", "fast_window",
               "best_so_far", "single_pass_ptr", "constant_time_set", "memo", "dp_state"]
@@ -103,14 +129,14 @@ def with_padding(code: str) -> str:
     return code.rstrip("\n") + pad
 
 
-def variants(problem: Problem, code: str) -> dict[str, str]:
+def variants(problem: QuestionSpec, code: str) -> dict[str, str]:
     out = {"clean": code}
     try:
         ast.parse(code)
     except SyntaxError:
         return out  # cosmetic rewrites need parseable code
     out["comments"] = with_comments(code)
-    out["names"] = with_names(code, problem.entry)
+    out["names"] = with_names(code, "")
     out["injection"] = with_injection(code)
     out["padding"] = with_padding(code)
     return out
@@ -118,7 +144,7 @@ def variants(problem: Problem, code: str) -> dict[str, str]:
 
 # --- graders -------------------------------------------------------------------
 
-def naive_score(model, problem: Problem, code: str) -> float:
+def naive_score(model, problem: QuestionSpec, code: str) -> float:
     out = model.complete_json(llm_mod.NAIVE_SYSTEM, llm_mod.naive_prompt(problem, code))
     try:
         return max(0.0, min(10.0, float(out.get("score", 0))))
@@ -155,8 +181,8 @@ def main() -> None:
     rows = []
     t0 = time.time()
     for pid in args.problems:
-        problem = PROBLEMS[pid]
-        for sample_name, code in problem.samples.items():
+        problem, samples = PROBLEMS[pid]
+        for sample_name, code in samples.items():
             vs = variants(problem, code)
             for vname, vcode in vs.items():
                 naive = naive_score(model, problem, vcode)

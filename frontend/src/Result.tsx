@@ -133,10 +133,13 @@ function TestList({ tests }: { tests: TestResult[] }) {
         {tests.map((t) => (
           <li key={t.name} className={t.passed ? 'pass' : 'fail'}>
             <span className="hand tick" aria-label={t.passed ? 'passed' : 'failed'}>{t.passed ? '✓' : '✗'}</span>
-            <code className="io">{t.input}</code>
+            <div className="io">
+              <div><span className="io-label">input</span> <code className="io-text">{t.input || '(empty)'}</code></div>
+              <div><span className="io-label">expected</span> <code className="io-text">{t.expected || '(empty)'}</code></div>
+            </div>
             {!t.passed && (
               <span className="miss">
-                {t.error ? t.error : <>expected <code>{t.expected}</code>, got <code>{t.got}</code></>}
+                {t.error ? t.error : <>got <code className="io-text">{t.got || '(empty)'}</code></>}
               </span>
             )}
           </li>

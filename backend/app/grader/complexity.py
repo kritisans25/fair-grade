@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import math
 
-from ..problems import TIERS
+from .spec import TIERS
 
 NOISE_FLOOR_MS = 2.0  # points faster than this are mostly timer and IPC noise
 MIN_POINTS = 3

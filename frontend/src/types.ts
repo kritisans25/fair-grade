@@ -3,16 +3,54 @@ export interface Sample {
   code: string
 }
 
-export interface Problem {
-  id: string
+export interface User {
+  id: number
+  email: string
+  name: string
+  role: string
+  created_at: string
+}
+
+export type QuestionStatus = 'draft' | 'verified' | 'published'
+
+export interface QuestionSummary {
+  id: number
   title: string
   difficulty: string
-  statement: string
-  signature: string
-  starter: string
+  status: QuestionStatus
+  target_tier: number
   target: string
-  samples: Sample[]
   test_count: number
+  created_at: string
+  updated_at: string
+}
+
+export interface TestCase {
+  id: number
+  question_id: number
+  input_text: string
+  expected_output: string
+  is_sample: boolean
+  origin: 'author' | 'generated'
+  order: number
+}
+
+export interface QuestionDetail extends QuestionSummary {
+  statement: string
+  input_format: string
+  output_format: string
+  constraints: string
+  starter: string
+  checker_kind: 'tokens' | 'float' | 'custom'
+  custom_checker: string | null
+  generator_source: string
+  start_n: number
+  max_n: number
+  rubric: { id: string; description: string; points: number }[]
+  reference_solution: string
+  reference_language: string
+  samples: Sample[]
+  test_cases: TestCase[]
 }
 
 export interface TestResult {
@@ -54,7 +92,7 @@ export interface Part {
 }
 
 export interface GradeResult {
-  problem_id: string
+  problem_id: number | string
   score: number
   max_score: number
   verdict: string

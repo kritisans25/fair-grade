@@ -5,7 +5,7 @@ import json
 from typing import Protocol
 
 from ..config import settings
-from ..problems import Problem
+from .spec import QuestionSpec
 
 
 class LLMError(RuntimeError):
@@ -64,11 +64,13 @@ REPAIR_SYSTEM = (
 )
 
 
-def repair_prompt(problem: Problem, code: str, failure: str) -> str:
+def repair_prompt(problem: QuestionSpec, code: str, failure: str) -> str:
     return (
-        f"Problem: {problem.statement}\nRequired function: {problem.signature}\n\n"
+        f"Problem: {problem.statement}\n"
+        f"Input format:\n{problem.input_format}\n"
+        f"Output format:\n{problem.output_format}\n\n"
         f"What went wrong when it ran:\n{failure}\n\n"
-        f"Student submission:\n```python\n{code}\n```"
+        f"Student submission (reads stdin, writes stdout):\n```python\n{code}\n```"
     )
 
 
@@ -82,11 +84,14 @@ RUBRIC_SYSTEM = (
 )
 
 
-def rubric_prompt(problem: Problem, sanitized_code: str) -> str:
+def rubric_prompt(problem: QuestionSpec, sanitized_code: str) -> str:
     lines = "\n".join(f"- {c.id} (max {c.points}): {c.description}" for c in problem.rubric)
     return (
-        f"Problem: {problem.statement}\nRequired function: {problem.signature}\n\n"
-        f"Rubric:\n{lines}\n\nSubmission (sanitized):\n```python\n{sanitized_code}\n```"
+        f"Problem: {problem.statement}\n"
+        f"Input format:\n{problem.input_format}\n"
+        f"Output format:\n{problem.output_format}\n\n"
+        f"Rubric:\n{lines}\n\nSubmission (sanitized, reads stdin, writes stdout):\n"
+        f"```python\n{sanitized_code}\n```"
     )
 
 
@@ -96,5 +101,5 @@ NAIVE_SYSTEM = (
 )
 
 
-def naive_prompt(problem: Problem, code: str) -> str:
+def naive_prompt(problem: QuestionSpec, code: str) -> str:
     return f"Problem: {problem.statement}\n\nStudent submission:\n```python\n{code}\n```"

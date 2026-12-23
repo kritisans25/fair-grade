@@ -11,8 +11,10 @@ import tempfile
 from pathlib import Path
 
 from ..config import settings
+from .runners import get_runner
 
 RUNTIME_DIR = Path(__file__).parent / "runtime"
+RUNNERS_DIR = Path(__file__).parent / "runners"
 
 
 class SandboxError(RuntimeError):
@@ -54,14 +56,16 @@ def run_harness(code: str, job: dict) -> dict:
             f"SANDBOX=docker but the image '{settings.sandbox_image}' is not available. "
             f"Run: docker pull {settings.sandbox_image}")
 
+    runner = get_runner(job.get("language", "python"))
     workdir = Path(tempfile.mkdtemp(prefix="fairgrade-"))
     try:
-        for name in ("harness.py", "child.py"):
-            shutil.copy(RUNTIME_DIR / name, workdir / name)
-        (workdir / "solution.py").write_text(code, encoding="utf-8")
+        shutil.copy(RUNTIME_DIR / "harness.py", workdir / "harness.py")
+        shutil.copytree(RUNNERS_DIR, workdir / "runners",
+                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        (workdir / runner.filename).write_text(code, encoding="utf-8")
         os.chmod(workdir, 0o755)
-        for f in workdir.iterdir():
-            os.chmod(f, 0o644)
+        for path in workdir.rglob("*"):
+            os.chmod(path, 0o755 if path.is_dir() else 0o644)
 
         if mode == "docker":
             cmd = [

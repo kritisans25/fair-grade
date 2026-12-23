@@ -2,3 +2,7 @@ fastapi>=0.110
 uvicorn[standard]>=0.29
 openai>=1.40
 pydantic>=2.6
+sqlmodel>=0.0.22
+alembic>=1.13
+pwdlib[argon2]>=0.2
+itsdangerous>=2.2

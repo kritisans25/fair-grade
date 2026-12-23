@@ -5,9 +5,11 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+
 
 def _load_dotenv() -> None:
-    env_file = Path(__file__).resolve().parent.parent / ".env"
+    env_file = BACKEND_DIR / ".env"
     if not env_file.exists():
         return
     for raw in env_file.read_text(encoding="utf-8").splitlines():
@@ -28,6 +30,13 @@ def _float(name: str, default: float) -> float:
         return default
 
 
+def _bool(name: str, default: bool) -> bool:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
 @dataclass(frozen=True)
 class Weights:
     correctness: float = 4.0
@@ -44,6 +53,17 @@ class Settings:
     openai_api_key: str = field(default_factory=lambda: os.environ.get("OPENAI_API_KEY", ""))
     openai_model: str = field(default_factory=lambda: os.environ.get("OPENAI_MODEL", "gpt-5-mini"))
     openai_temperature: str = field(default_factory=lambda: os.environ.get("OPENAI_TEMPERATURE", ""))
+    # Database URL: SQLite file in backend/ by default; set postgresql+... for Postgres.
+    database_url: str = field(
+        default_factory=lambda: os.environ.get("DATABASE_URL")
+        or f"sqlite:///{(BACKEND_DIR / 'fairgrade.db').as_posix()}"
+    )
+    # Signing secret for session cookies; required outside tests.
+    session_secret: str = field(default_factory=lambda: os.environ.get("SESSION_SECRET", ""))
+    cookie_secure: bool = field(default_factory=lambda: _bool("COOKIE_SECURE", False))
+    demo_email: str = field(default_factory=lambda: os.environ.get("DEMO_EMAIL", "demo@fairgrade.local"))
+    demo_password: str = field(default_factory=lambda: os.environ.get("DEMO_PASSWORD", "demo-recruiter-pass"))
+    demo_name: str = field(default_factory=lambda: os.environ.get("DEMO_NAME", "Demo Recruiter"))
     # auto: Docker if the image is present, else local subprocess. docker: require Docker. local: never Docker.
     sandbox: str = field(default_factory=lambda: os.environ.get("SANDBOX", "auto").lower())
     sandbox_image: str = field(default_factory=lambda: os.environ.get("SANDBOX_IMAGE", "python:3.12-slim"))
