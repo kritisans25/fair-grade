@@ -177,9 +177,6 @@ def grade(problem: QuestionSpec, code: str, model=None, use_default_model: bool 
         )
         complexity["points"] = growth["points"]
         complexity["startup_ms"] = startup_ms
-        complexity["estimated_growth"] = (
-            f"estimated growth: {complexity['label']}" if complexity.get("label") else "estimated growth"
-        )
         floor = max(NOISE_FLOOR_MS, min_ms)
         reliable = contiguous_tail(growth["points"], floor, MAX_FIT_POINTS)
         complexity["reliable_points"] = len(reliable)
@@ -199,6 +196,8 @@ def grade(problem: QuestionSpec, code: str, model=None, use_default_model: bool 
         efficiency, eff_detail = _efficiency_points(complexity, problem.target_tier, weights.efficiency)
     if eff_ratio < GROWTH_MIN_PASS_RATIO:
         efficiency, eff_detail = 0.0, "Not measured: fewer than half the tests pass."
+    if complexity is not None and "tier" in complexity:
+        complexity["estimated_growth"] = _estimated_growth_text(complexity, efficiency)
 
     # --- logic comes from the rubric review of sanitized code -----------------------
     logic_block = {"available": False}
@@ -250,6 +249,17 @@ def grade(problem: QuestionSpec, code: str, model=None, use_default_model: bool 
         "sandbox": original.get("sandbox"),
         "elapsed_s": round(time.perf_counter() - t0, 2),
     }
+
+
+def _estimated_growth_text(complexity: dict, efficiency: float) -> str | None:
+    """Only surface the fitted growth label when confidence isn't low and it agrees with reference scoring."""
+    tier = complexity.get("tier")
+    if tier is None or complexity.get("confidence") == "low":
+        return None
+    agrees = (efficiency == 3 and tier <= 2) or (efficiency < 3 and tier >= 3)
+    if not agrees or not complexity.get("label"):
+        return None
+    return f"estimated growth: {complexity['label']}"
 
 
 def _verdict(score, max_score, original_ratio, repair, efficiency, max_efficiency) -> str:

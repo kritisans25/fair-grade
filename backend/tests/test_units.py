@@ -1,6 +1,6 @@
 from app.grader.complexity import classify, contiguous_tail
 from app.grader.diffing import edit_stats
-from app.grader.pipeline import _efficiency_from_reference
+from app.grader.pipeline import _efficiency_from_reference, _estimated_growth_text
 from app.grader.runtime.harness import check_output
 from app.grader.sanitize import sanitize
 from app.seed import SEED_QUESTIONS
@@ -156,3 +156,11 @@ def test_efficiency_from_reference_scoring():
         3.0,
     )
     assert pts == 0.0 and ratio is None
+
+
+def test_estimated_growth_label_gating():
+    assert _estimated_growth_text({"tier": 2, "label": "O(n) – O(n log n)", "confidence": "high"}, 3.0) is not None
+    assert _estimated_growth_text({"tier": 2, "label": "O(n) – O(n log n)", "confidence": "low"}, 3.0) is None
+    assert _estimated_growth_text({"tier": 3, "label": "O(n²)", "confidence": "high"}, 3.0) is None
+    assert _estimated_growth_text({"tier": 2, "label": "O(n) – O(n log n)", "confidence": "high"}, 1.0) is None
+    assert _estimated_growth_text({"tier": 3, "label": "O(n²)", "confidence": "medium"}, 1.0) is not None

@@ -62,16 +62,23 @@ export default function Result({ result }: { result: GradeResult }) {
         <TestList tests={tests} />
       </Section>
 
-      {complexity && (
-        <Section title="How the running time grows">
-          <p className="lede">
-            {complexity.tier === null
-              ? complexity.note ?? 'Not measured.'
-              : <>Estimated growth: <strong>{complexity.label}</strong>{complexity.slope != null && ` (slope ${complexity.slope} on a log-log plot)`}.</>}
-          </p>
-          <GrowthChart points={complexity.points} />
-        </Section>
-      )}
+      {complexity && (() => {
+        const effScore = b.efficiency.score
+        const tier = complexity.tier
+        const agrees = effScore !== null && tier !== null && ((effScore === 3 && tier <= 2) || (effScore < 3 && tier >= 3))
+        const showGrowth = complexity.confidence !== 'low' && agrees
+        return (
+          <Section title="How the running time grows">
+            <p className="lede">
+              {b.efficiency.detail}
+              {showGrowth && (
+                <> Estimated growth: <strong>{complexity.label}</strong>{complexity.slope != null && ` (slope ${complexity.slope} on a log-log plot)`}.</>
+              )}
+            </p>
+            <GrowthChart points={complexity.points} />
+          </Section>
+        )
+      })()}
 
       {logic.available && logic.criteria && (
         <Section title="Logic review">
