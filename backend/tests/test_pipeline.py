@@ -36,6 +36,7 @@ def _seeded(title: str) -> tuple[QuestionSpec, dict[str, str]]:
             {"name": f"test {i + 1}", "input": t["input_text"], "expected": t["expected_output"]}
             for i, t in enumerate(item["test_cases"])
         ),
+        reference_solution=item.get("reference_solution", ""),
     )
     return spec, {s["name"]: s["code"] for s in item["samples"]}
 

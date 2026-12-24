@@ -28,6 +28,7 @@ def _seeded_spec(title: str) -> QuestionSpec:
             {"name": f"test {i + 1}", "input": t["input_text"], "expected": t["expected_output"]}
             for i, t in enumerate(item["test_cases"])
         ),
+        reference_solution=item.get("reference_solution", ""),
     )
 
 
@@ -52,7 +53,7 @@ def _mini_job(checker="tokens", check_source=None, tests=None, test_timeout=1.5)
         "growth_min_pass_ratio": 2.0,  # skip growth unless overridden
         "growth": {
             "gen_source": "def gen(n, rng):\n    return f'{n}\\n'\n",
-            "seed": 1, "start_n": 100, "max_n": 400,
+            "seed": 1, "start_n": 100, "max_n": 200,
             "repeats": 1, "startup_runs": 5,
             "run_timeout": 2.0, "stop_seconds": 0.1, "budget_seconds": 5.0,
         },
@@ -198,7 +199,14 @@ def test_checkers_tokens_float_custom():
 def test_startup_subtraction_is_applied():
     job = _mini_job()
     job["growth_min_pass_ratio"] = 0.0
-    code = "import sys, time\nsys.stdin.read()\ntime.sleep(0.05)\nprint(1)\n"
+    code = (
+        "import sys, time\n"
+        "sys.stdin.read()\n"
+        "t = time.process_time()\n"
+        "while time.process_time() - t < 0.05:\n"
+        "    pass\n"
+        "print(1)\n"
+    )
     r = _run(code, job)
     g = r["growth"]
     assert g["status"] == "ok"

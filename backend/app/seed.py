@@ -131,7 +131,7 @@ SEED_QUESTIONS: list[dict] = [
             "    nums += [10**9 + 1, 10**9 + 3]\n"
             "    return f'{n} {2 * 10**9 + 4}\\n' + ' '.join(map(str, nums)) + '\\n'\n"
         ),
-        "start_n": 512,
+        "start_n": 128,
         "max_n": 1 << 20,
         "target_tier": 2,
         "rubric": [
@@ -261,7 +261,7 @@ SEED_QUESTIONS: list[dict] = [
             "def gen(n, rng):\n"
             "    return f'{n}\\n' + ' '.join(str(rng.randint(-100, 100)) for _ in range(n)) + '\\n'\n"
         ),
-        "start_n": 256,
+        "start_n": 128,
         "max_n": 1 << 20,
         "target_tier": 2,
         "rubric": [
@@ -367,7 +367,7 @@ SEED_QUESTIONS: list[dict] = [
             "    nums = rng.sample(range(10 * n), n)\n"
             "    return f'{n}\\n' + ' '.join(map(str, nums)) + '\\n'\n"
         ),
-        "start_n": 512,
+        "start_n": 128,
         "max_n": 1 << 20,
         "target_tier": 2,
         "rubric": [
@@ -477,7 +477,7 @@ SEED_QUESTIONS: list[dict] = [
         "checker_kind": "tokens",
         "custom_checker": None,
         "generator_source": "def gen(n, rng):\n    return ''.join(chr(0x10000 + i) for i in range(n)) + '\\n'\n",
-        "start_n": 512,
+        "start_n": 128,
         "max_n": 1 << 19,
         "target_tier": 2,
         "rubric": [

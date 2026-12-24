@@ -67,7 +67,7 @@ export default function Result({ result }: { result: GradeResult }) {
           <p className="lede">
             {complexity.tier === null
               ? complexity.note ?? 'Not measured.'
-              : <>Measured <strong>{complexity.label}</strong>{complexity.slope != null && ` (slope ${complexity.slope} on a log-log plot)`}; target {result.target} or better.</>}
+              : <>Estimated growth: <strong>{complexity.label}</strong>{complexity.slope != null && ` (slope ${complexity.slope} on a log-log plot)`}.</>}
           </p>
           <GrowthChart points={complexity.points} />
         </Section>

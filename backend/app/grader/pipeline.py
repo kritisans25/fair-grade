@@ -1,12 +1,13 @@
 """Full grading pipeline: run -> (repair) -> measure -> review -> score."""
 from __future__ import annotations
 
+import math
 import time
 from concurrent.futures import ThreadPoolExecutor
 
 from ..config import settings
 from . import llm as llm_mod
-from .complexity import classify
+from .complexity import MAX_FIT_POINTS, NOISE_FLOOR_MS, classify, contiguous_tail
 from .diffing import edit_stats, unified
 from .sandbox import run_harness
 from .sanitize import sanitize
@@ -31,6 +32,8 @@ def build_job(problem: QuestionSpec, language: str | None = None) -> dict:
     }
     if problem.check_source:
         job["check_source"] = problem.check_source
+    if problem.reference_solution:
+        job["reference_code"] = problem.reference_solution
     return job
 
 
@@ -48,6 +51,28 @@ def _failure_text(report: dict) -> str:
     return "\n".join(
         f"- input {t['input']}: expected {t['expected']}, got {t['got'] if t['error'] is None else t['error']}"
         for t in failed)
+
+
+def _efficiency_from_reference(growth: dict | None, weight: float) -> tuple[float, str, float | None]:
+    if not growth or growth.get("status") != "ok":
+        return 0.0, "Could not measure efficiency (solution did not run correctly on enough tests).", None
+    n_ref = growth["n_ref"]
+    n_stu = growth.get("n_stu") or 0
+    ref_net = growth.get("ref_net_ms")
+    stu_net = growth.get("stu_net_ms")
+    if n_stu >= n_ref and ref_net is not None and stu_net is not None:
+        ratio = stu_net / max(ref_net, 1e-6)
+        if ratio <= 4.0:
+            pts = weight
+        elif ratio <= 20.0:
+            pts = round(weight * 2 / 3, 2)
+        else:
+            pts = round(weight / 3, 2)
+        detail = f"At n={n_ref:,} your code took {ratio:.1f}x the reference's time."
+        return pts, detail, round(ratio, 2)
+    pts = round(weight / 3, 2) if n_stu >= math.sqrt(n_ref) else 0.0
+    detail = f"Your code handled up to n={n_stu:,} within 2 s; the reference handled n={n_ref:,}."
+    return pts, detail, None
 
 
 def _efficiency_points(complexity: dict | None, target: int, weight: float) -> tuple[float, str]:
@@ -142,11 +167,36 @@ def grade(problem: QuestionSpec, code: str, model=None, use_default_model: bool 
     growth = effective.get("growth")
     complexity = None
     if growth and growth.get("status") == "ok":
-        complexity = classify(growth["points"], growth.get("timed_out_at"))
+        startup_ms = growth.get("startup_ms") or 0.0
+        min_ms = 2.0 * startup_ms
+        complexity = classify(
+            growth["points"],
+            growth.get("timed_out_at"),
+            min_ms=min_ms,
+            max_n=problem.max_n,
+        )
         complexity["points"] = growth["points"]
+        complexity["startup_ms"] = startup_ms
+        complexity["estimated_growth"] = (
+            f"estimated growth: {complexity['label']}" if complexity.get("label") else "estimated growth"
+        )
+        floor = max(NOISE_FLOOR_MS, min_ms)
+        reliable = contiguous_tail(growth["points"], floor, MAX_FIT_POINTS)
+        complexity["reliable_points"] = len(reliable)
+        complexity["span"] = round(reliable[-1][0] / reliable[0][0], 1) if len(reliable) >= 2 else None
+        complexity["n_ref"] = growth.get("n_ref")
+        complexity["n_stu"] = growth.get("n_stu")
+        complexity["ref_net_ms"] = growth.get("ref_net_ms")
+        complexity["stu_net_ms"] = growth.get("stu_net_ms")
     elif growth:
         complexity = {"tier": None, "label": "error", "note": growth.get("error"), "points": growth.get("points", [])}
-    efficiency, eff_detail = _efficiency_points(complexity, problem.target_tier, weights.efficiency)
+
+    if growth and growth.get("status") == "ok" and growth.get("n_ref") is not None:
+        efficiency, eff_detail, ratio = _efficiency_from_reference(growth, weights.efficiency)
+        if complexity is not None:
+            complexity["ratio"] = ratio
+    else:
+        efficiency, eff_detail = _efficiency_points(complexity, problem.target_tier, weights.efficiency)
     if eff_ratio < GROWTH_MIN_PASS_RATIO:
         efficiency, eff_detail = 0.0, "Not measured: fewer than half the tests pass."
 
@@ -174,7 +224,7 @@ def grade(problem: QuestionSpec, code: str, model=None, use_default_model: bool 
                      "score rescaled from correctness and efficiency only.")
     score = round(max(0.0, min(max_score, raw_total)), 1)
 
-    verdict = _verdict(score, max_score, original_ratio, repair, complexity, problem.target_tier)
+    verdict = _verdict(score, max_score, original_ratio, repair, efficiency, weights.efficiency)
     return {
         "problem_id": problem.id,
         "score": score, "max_score": max_score, "verdict": verdict,
@@ -202,14 +252,13 @@ def grade(problem: QuestionSpec, code: str, model=None, use_default_model: bool 
     }
 
 
-def _verdict(score, max_score, original_ratio, repair, complexity, target) -> str:
-    tier = (complexity or {}).get("tier")
-    if original_ratio == 1.0 and tier is not None and tier <= target:
+def _verdict(score, max_score, original_ratio, repair, efficiency, max_efficiency) -> str:
+    if original_ratio == 1.0:
+        if efficiency < max_efficiency:
+            return "Correct, but brute force"
         return "Correct and efficient"
     if repair.get("minor"):
         return "Right idea, small slip"
-    if original_ratio == 1.0 and tier is not None and tier > target:
-        return "Correct, but brute force"
     if score >= 0.5 * max_score:
         return "Partially correct"
     return "Needs work"

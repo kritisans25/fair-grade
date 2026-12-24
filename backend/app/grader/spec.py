@@ -35,6 +35,7 @@ class QuestionSpec:
     rubric: tuple[Criterion, ...]
     test_cases: tuple[dict, ...]
     language: str = "python"
+    reference_solution: str = ""
 
     def tests(self) -> list[dict]:
         return [dict(t) for t in self.test_cases]

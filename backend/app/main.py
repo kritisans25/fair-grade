@@ -165,6 +165,7 @@ def question_to_spec(q: Question, tests: list[TestCase]) -> QuestionSpec:
         rubric=rubric,
         test_cases=test_cases,
         language=q.reference_language or "python",
+        reference_solution=q.reference_solution or "",
     )
 
 

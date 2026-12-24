@@ -33,6 +33,9 @@ except ImportError:
 
 MAX_OUTPUT_BYTES = 1024 * 1024  # 1 MiB stdout cap per run
 MAX_STDERR_BYTES = 64 * 1024    # 64 KiB stderr cap for error diagnostics
+USE_WAIT4 = os.name == "posix" and hasattr(os, "wait4")
+REF_STOP_SECONDS = 0.25
+STU_MAX_SECONDS = 2.0
 
 
 def _create_win_job():
@@ -148,10 +151,15 @@ def _run_process(cmd: list[str], input_text: str, timeout: float,
     timer = threading.Timer(max(0.0, deadline - time.perf_counter()), _on_timeout)
     timer.daemon = True
     timer.start()
+    rusage = None
     try:
         try:
-            # Blocking wait() avoids CPython Popen.wait(timeout=...)'s 50ms polling quantization.
-            proc.wait()
+            if USE_WAIT4:
+                # Measure child CPU time (user + sys) directly via rusage; wall clock only enforces timeouts.
+                _, wait_status, rusage = os.wait4(proc.pid, 0)
+                proc.returncode = os.waitstatus_to_exitcode(wait_status)
+            else:
+                proc.wait()
         finally:
             finished.set()
             timer.cancel()
@@ -164,7 +172,10 @@ def _run_process(cmd: list[str], input_text: str, timeout: float,
                 timed_out.set()
                 _kill_tree(proc, win_job)
 
-        elapsed = time.perf_counter() - t0
+        if rusage is not None:
+            elapsed = rusage.ru_utime + rusage.ru_stime
+        else:
+            elapsed = time.perf_counter() - t0
         out_thread.join(timeout=0.5)
         err_thread.join(timeout=0.5)
         in_thread.join(timeout=0.5)
@@ -291,10 +302,10 @@ def _measure_startup(runner, tmp_root: str, runs: int) -> float:
         if compile_cmd is not None:
             _run_process(compile_cmd, "", timeout=15.0)
         run_cmd = runner.run_command(noop_src, noop_dir)
-        for _ in range(3):
+        for _ in range(2):
             _run_process(run_cmd, "", timeout=5.0)
         samples = []
-        for _ in range(max(8, runs)):
+        for _ in range(max(1, runs)):
             res = _run_process(run_cmd, "", timeout=5.0)
             if res["status"] == "ok":
                 samples.append(res["elapsed"])
@@ -310,58 +321,156 @@ def measure_growth(runner, source_path: str, build_dir: str, tmp_root: str, job:
     gen = ns["gen"]
     rng = random.Random(cfg.get("seed", 1234))
 
-    startup = _measure_startup(runner, tmp_root, cfg.get("startup_runs", 12))
+    startup = _measure_startup(runner, tmp_root, cfg.get("startup_runs", 10))
     run_cmd = runner.run_command(source_path, build_dir)
 
-    raw_bests, timed_out_at = [], None
-    t_begin = time.monotonic()
-    n = cfg["start_n"]
-    while n <= cfg["max_n"]:
-        input_text = gen(n, rng)
-        best = None
-        repeats = cfg["repeats"]
-        attempt = 0
-        while attempt < repeats:
-            res = _run_process(run_cmd, input_text, timeout=cfg["run_timeout"])
-            if res["status"] == "timeout":
-                timed_out_at = n
-                best = None
+    ref_code = job.get("reference_code") or ""
+    ref_dir = None
+    ref_cmd = None
+    if ref_code:
+        ref_dir = tempfile.mkdtemp(prefix="fg-ref-", dir=tmp_root)
+        ref_src = os.path.join(ref_dir, runner.filename)
+        with open(ref_src, "w", encoding="utf-8") as fh:
+            fh.write(ref_code)
+        comp = runner.compile_command(ref_src, ref_dir)
+        if comp is not None:
+            cres = _run_process(comp, "", timeout=15.0)
+            if cres["status"] != "ok" or runner.detect_compile_error(
+                cres["returncode"], cres["stdout"], cres["stderr"]
+            ) is not None:
+                ref_cmd = None
+            else:
+                ref_cmd = runner.run_command(ref_src, ref_dir)
+        else:
+            ref_cmd = runner.run_command(ref_src, ref_dir)
+
+    try:
+        ref_bests: list[tuple[int, float]] = []
+        stu_bests: list[tuple[int, float]] = []
+        timed_out_at = None
+        ref_done = ref_cmd is None
+        stu_done = False
+        t_begin = time.monotonic()
+        n = cfg["start_n"]
+
+        while n <= cfg["max_n"]:
+            if ref_done and (stu_done or ref_cmd is not None):
+                # Once reference stopped (and n_ref is set), student does not need sizes past n_ref.
                 break
-            if res["status"] == "output_limit":
-                partial = [{"n": rn, "ms": round(max(rb - startup, 1e-6) * 1000, 4)} for rn, rb in raw_bests]
-                return {"status": "error", "error": "Output limit exceeded (limit 1 MB)", "points": partial}
-            if res["status"] == "error":
-                partial = [{"n": rn, "ms": round(max(rb - startup, 1e-6) * 1000, 4)} for rn, rb in raw_bests]
-                return {"status": "error", "error": _crash_message(res, f"Crashed at n={n}"), "points": partial}
-            secs = res["elapsed"]
-            best = secs if best is None else min(best, secs)
-            attempt += 1
-            # Do extra samples on fast runs so single-run OS/CFS spikes do not skew the fit.
-            if attempt == cfg["repeats"] and repeats == cfg["repeats"] and best - startup < 0.25:
-                repeats = max(cfg["repeats"] + 2, 5)
-        if best is None:
-            break
-        raw_bests.append((n, best))
-        est_startup = min(startup, min(rb for _, rb in raw_bests))
-        est_net = max(best - est_startup, 1e-6)
-        reliable_floor = max(2.0, est_startup * 50.0)
-        reliable_points = sum(1 for _, rb in raw_bests if max(rb - est_startup, 1e-6) * 1000 >= reliable_floor)
-        if (est_net >= cfg["stop_seconds"] and reliable_points >= 3) or (
-            time.monotonic() - t_begin > cfg["budget_seconds"]
-        ):
-            break
-        n *= 2
-    effective_startup = min([startup] + [rb for _, rb in raw_bests]) if raw_bests else startup
-    points = [
-        {"n": rn, "ms": round(max(rb - effective_startup, 1e-6) * 1000, 4)}
-        for rn, rb in raw_bests
-    ]
-    return {
-        "status": "ok",
-        "points": points,
-        "startup_ms": round(effective_startup * 1000, 4),
-        "timed_out_at": timed_out_at,
-    }
+            input_text = gen(n, rng)
+            ref_best = None
+            stu_best = None
+            ref_max_rep = cfg["repeats"]
+            stu_max_rep = cfg["repeats"]
+            ref_runs = 0
+            stu_runs = 0
+            stu_stopped_here = False
+
+            for _ in range(cfg["repeats"]):
+                if not ref_done and ref_runs < ref_max_rep:
+                    assert ref_cmd is not None
+                    rres = _run_process(ref_cmd, input_text, timeout=cfg["run_timeout"])
+                    if rres["status"] != "ok":
+                        ref_done = True
+                    else:
+                        ref_runs += 1
+                        rsecs = rres["elapsed"]
+                        ref_best = rsecs if ref_best is None else min(ref_best, rsecs)
+                        if rsecs > 1.0:
+                            ref_max_rep = ref_runs
+
+                if not stu_done and not stu_stopped_here and stu_runs < stu_max_rep:
+                    sres = _run_process(run_cmd, input_text, timeout=cfg["run_timeout"])
+                    if sres["status"] == "timeout":
+                        timed_out_at = n
+                        stu_stopped_here = True
+                        stu_done = True
+                    elif sres["status"] == "output_limit":
+                        partial = [{"n": sn, "ms": round(max(sb - startup, 1e-6) * 1000, 4)} for sn, sb in stu_bests]
+                        return {"status": "error", "error": "Output limit exceeded (limit 1 MB)", "points": partial}
+                    elif sres["status"] == "error":
+                        partial = [{"n": sn, "ms": round(max(sb - startup, 1e-6) * 1000, 4)} for sn, sb in stu_bests]
+                        return {"status": "error", "error": _crash_message(sres, f"Crashed at n={n}"), "points": partial}
+                    elif sres["elapsed"] > STU_MAX_SECONDS:
+                        stu_stopped_here = True
+                        stu_done = True
+                    else:
+                        stu_runs += 1
+                        ssecs = sres["elapsed"]
+                        stu_best = ssecs if stu_best is None else min(stu_best, ssecs)
+                        if ssecs > 1.0:
+                            stu_max_rep = stu_runs
+
+                if (ref_done or ref_runs >= ref_max_rep) and (
+                    stu_done or stu_stopped_here or stu_runs >= stu_max_rep
+                ):
+                    break
+
+            if not ref_done and ref_best is not None:
+                ref_bests.append((n, ref_best))
+            if not stu_stopped_here and stu_best is not None:
+                stu_bests.append((n, stu_best))
+
+            est_startup = min([startup] + [rb for _, rb in ref_bests] + [sb for _, sb in stu_bests])
+            if ref_cmd is not None:
+                if not ref_done and ref_best is not None and max(ref_best - est_startup, 1e-6) > REF_STOP_SECONDS:
+                    ref_done = True
+                    break
+            else:
+                if stu_stopped_here or stu_best is None:
+                    break
+                est_net = max(stu_best - est_startup, 1e-6)
+                reliable_floor_ms = max(2.0, 2.0 * est_startup * 1000.0)
+                reliable_ns: list[int] = []
+                for rn, rb in reversed(stu_bests):
+                    if max(rb - est_startup, 1e-6) * 1000 < reliable_floor_ms:
+                        break
+                    reliable_ns.append(rn)
+                reliable_span = (reliable_ns[0] / reliable_ns[-1]) if len(reliable_ns) >= 2 else 0.0
+                if est_net >= cfg["stop_seconds"] and reliable_span >= 16:
+                    break
+
+            if time.monotonic() - t_begin > cfg["budget_seconds"]:
+                break
+            n = max(n + 1, round(n * math.sqrt(2)))
+
+        effective_startup = min([startup] + [rb for _, rb in ref_bests] + [sb for _, sb in stu_bests])
+        points = [
+            {"n": rn, "ms": round(max(rb - effective_startup, 1e-6) * 1000, 4)}
+            for rn, rb in stu_bests
+        ]
+
+        n_ref = None
+        ref_net_ms = None
+        stu_net_ms = None
+        if ref_bests:
+            ref_within = [
+                (rn, max(rb - effective_startup, 1e-6))
+                for rn, rb in ref_bests
+                if max(rb - effective_startup, 1e-6) <= REF_STOP_SECONDS
+            ]
+            chosen_ref = ref_within[-1] if ref_within else (ref_bests[0][0], max(ref_bests[0][1] - effective_startup, 1e-6))
+            n_ref = chosen_ref[0]
+            ref_net_ms = round(chosen_ref[1] * 1000, 4)
+            for sn, sb in stu_bests:
+                if sn == n_ref:
+                    stu_net_ms = round(max(sb - effective_startup, 1e-6) * 1000, 4)
+                    break
+
+        n_stu = stu_bests[-1][0] if stu_bests else 0
+        return {
+            "status": "ok",
+            "points": points,
+            "startup_ms": round(effective_startup * 1000, 4),
+            "timed_out_at": timed_out_at,
+            "n_ref": n_ref,
+            "n_stu": n_stu,
+            "ref_net_ms": ref_net_ms,
+            "stu_net_ms": stu_net_ms,
+        }
+    finally:
+        if ref_dir is not None:
+            shutil.rmtree(ref_dir, ignore_errors=True)
 
 
 def main() -> None:

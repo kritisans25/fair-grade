@@ -51,7 +51,7 @@ class Weights:
 @dataclass(frozen=True)
 class Settings:
     openai_api_key: str = field(default_factory=lambda: os.environ.get("OPENAI_API_KEY", ""))
-    openai_model: str = field(default_factory=lambda: os.environ.get("OPENAI_MODEL", "gpt-5-mini"))
+    openai_model: str = field(default_factory=lambda: os.environ.get("OPENAI_MODEL", "gpt-6.1-terra"))
     openai_temperature: str = field(default_factory=lambda: os.environ.get("OPENAI_TEMPERATURE", ""))
     # Database URL: SQLite file in backend/ by default; set postgresql+... for Postgres.
     database_url: str = field(
