@@ -35,6 +35,91 @@ export interface TestCase {
   order: number
 }
 
+export interface SampleTestInput {
+  input_text: string
+  expected_output: string
+}
+
+export interface GateCounterexample {
+  sample?: number
+  source?: string
+  input?: string
+  expected?: string | null
+  reference_output?: string | null
+  brute_output?: string | null
+  error?: string | null
+}
+
+export interface GateResult {
+  id: string
+  name: string
+  passed: boolean
+  warning?: boolean
+  detail: string
+  counterexample?: GateCounterexample | null
+  n_ref?: number | null
+  ref_net_ms?: number | null
+  max_n?: number | null
+  max_n_ms?: number | null
+  brute_efficiency?: number | null
+  max_efficiency?: number | null
+  ratio?: number | null
+  total_points?: number
+  checked?: number
+  failed_count?: number
+  mismatches?: number
+}
+
+export interface VerificationResults {
+  gates?: Record<string, GateResult>
+  verified?: boolean
+  sandbox?: string
+  verified_at?: string
+  repair_attempted?: boolean
+  repaired_from_gates?: string[]
+  repair_error?: string | null
+  stale?: boolean
+  stale_reason?: string
+}
+
+export interface LLMCallUsage {
+  purpose: string
+  model: string
+  prompt_tokens: number
+  completion_tokens: number
+  total_tokens: number
+  elapsed_s: number
+  ok: boolean
+  error?: string | null
+}
+
+export interface LLMSummary {
+  calls: number
+  models: string[]
+  prompt_tokens: number
+  completion_tokens: number
+  total_tokens: number
+  elapsed_s: number
+}
+
+export interface QuestionJob {
+  id: number
+  question_id: number | null
+  kind: 'generate' | 'verify' | string
+  status: 'queued' | 'running' | 'done' | 'failed' | string
+  step: string
+  progress: number
+  error: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface RubricCriterion {
+  id: string
+  description: string
+  points: number
+}
+
 export interface QuestionDetail extends QuestionSummary {
   statement: string
   input_format: string
@@ -44,13 +129,41 @@ export interface QuestionDetail extends QuestionSummary {
   checker_kind: 'tokens' | 'float' | 'custom'
   custom_checker: string | null
   generator_source: string
+  gen_small_source: string
+  validate_source: string
+  raw_prompt: string
   start_n: number
   max_n: number
-  rubric: { id: string; description: string; points: number }[]
+  rubric: RubricCriterion[]
   reference_solution: string
   reference_language: string
+  brute_force_solution: string
   samples: Sample[]
+  verification_results: VerificationResults
+  llm_usage: LLMCallUsage[]
+  llm_summary: LLMSummary
   test_cases: TestCase[]
+}
+
+export interface QuestionUpdatePayload {
+  title?: string
+  difficulty?: string
+  statement?: string
+  input_format?: string
+  output_format?: string
+  constraints?: string
+  starter?: string
+  checker_kind?: 'tokens' | 'float' | 'custom'
+  custom_checker?: string | null
+  generator_source?: string
+  gen_small_source?: string
+  validate_source?: string
+  start_n?: number
+  max_n?: number
+  target_tier?: number
+  rubric?: RubricCriterion[]
+  reference_solution?: string
+  brute_force_solution?: string
 }
 
 export interface TestResult {

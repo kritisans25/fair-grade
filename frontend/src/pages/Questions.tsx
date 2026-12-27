@@ -38,7 +38,10 @@ export default function Questions({ onUnauthorized }: { onUnauthorized: () => vo
             <h1>My questions</h1>
             <p className="meta">Select a question to inspect its tests and run code against the grader.</p>
           </div>
-          <span className="count-pill">{questions.length} {questions.length === 1 ? 'question' : 'questions'}</span>
+          <div className="head-actions">
+            <span className="count-pill">{questions.length} {questions.length === 1 ? 'question' : 'questions'}</span>
+            <Link to="/questions/new" className="q-open primary-link">+ New question</Link>
+          </div>
         </div>
 
         {error && <div className="error" role="alert">{error}</div>}
@@ -66,7 +69,10 @@ export default function Questions({ onUnauthorized }: { onUnauthorized: () => vo
                     {q.difficulty} · {q.test_count} {q.test_count === 1 ? 'test' : 'tests'} · target {q.target} or better
                   </p>
                 </div>
-                <Link to={`/questions/${q.id}`} className="q-open">Try this question →</Link>
+                <div className="row-actions">
+                  <Link to={`/questions/${q.id}/review`} className="chip">Review &amp; gates</Link>
+                  <Link to={`/questions/${q.id}`} className="q-open">Try this question →</Link>
+                </div>
               </li>
             ))}
           </ul>

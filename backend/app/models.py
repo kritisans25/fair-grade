@@ -43,8 +43,38 @@ class Question(SQLModel, table=True):
     rubric: list[dict] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
     reference_solution: str = ""
     reference_language: str = Field(default="python", max_length=30)
+    brute_force_solution: str = ""
+    gen_small_source: str = ""
+    validate_source: str = ""
+    raw_prompt: str = ""
     samples: list[dict] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    verification_results: dict = Field(
+        default_factory=dict,
+        sa_column=Column(JSON, nullable=False, server_default="{}"),
+    )
+    llm_usage: list[dict] = Field(
+        default_factory=list,
+        sa_column=Column(JSON, nullable=False, server_default="[]"),
+    )
     status: str = Field(default="draft", max_length=20)
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
+class QuestionJob(SQLModel, table=True):
+    """Background job tracking question drafting or gate verification progress."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    owner_id: int = Field(foreign_key="user.id", index=True, nullable=False)
+    question_id: int | None = Field(
+        default=None,
+        sa_column=Column(Integer, ForeignKey("question.id", ondelete="SET NULL"), index=True, nullable=True),
+    )
+    kind: str = Field(max_length=20)
+    status: str = Field(default="queued", max_length=20)
+    step: str = Field(default="Queued", max_length=300)
+    progress: int = Field(default=0)
+    error: str | None = Field(default=None)
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
 

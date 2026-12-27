@@ -41,6 +41,28 @@ class SampleIn(BaseModel):
     code: str
 
 
+class SampleTestIn(BaseModel):
+    input_text: str
+    expected_output: str
+
+
+class QuestionGenerateRequest(BaseModel):
+    raw_text: str = Field(min_length=10, max_length=20_000)
+    sample_tests: list[SampleTestIn] = Field(default_factory=list)
+
+
+class JobRead(BaseModel):
+    id: int
+    question_id: int | None
+    kind: str
+    status: str
+    step: str
+    progress: int
+    error: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
 class TestCaseCreate(BaseModel):
     input_text: str
     expected_output: str
@@ -106,6 +128,10 @@ class QuestionUpdate(BaseModel):
     rubric: list[RubricCriterionIn] | None = None
     reference_solution: str | None = None
     reference_language: str | None = None
+    brute_force_solution: str | None = None
+    gen_small_source: str | None = None
+    validate_source: str | None = None
+    raw_prompt: str | None = None
     samples: list[SampleIn] | None = None
     status: QuestionStatus | None = None
 
@@ -136,7 +162,14 @@ class QuestionDetail(QuestionSummary):
     rubric: list[dict]
     reference_solution: str
     reference_language: str
+    brute_force_solution: str
+    gen_small_source: str
+    validate_source: str
+    raw_prompt: str
     samples: list[dict]
+    verification_results: dict
+    llm_usage: list[dict]
+    llm_summary: dict
     test_cases: list[TestCaseRead]
 
 

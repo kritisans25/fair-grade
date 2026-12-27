@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import threading
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, HTTPException, Response, status
@@ -20,15 +21,24 @@ from .auth import (
     verify_password,
 )
 from .config import settings
-from .db import get_session
+from .db import engine, get_session
+from .grader import llm as llm_mod
+from .grader.authoring import (
+    AuthoringError,
+    generate_and_verify,
+    run_all_gates,
+    summarize_llm_usage,
+)
 from .grader.pipeline import grade
 from .grader.sandbox import SandboxError, sandbox_mode
 from .grader.spec import TIERS, Criterion, QuestionSpec
-from .models import Question, TestCase, User, utcnow
+from .models import Question, QuestionJob, TestCase, User, utcnow
 from .schemas import (
+    JobRead,
     LoginRequest,
     QuestionCreate,
     QuestionDetail,
+    QuestionGenerateRequest,
     QuestionSummary,
     QuestionUpdate,
     SignupRequest,
@@ -38,6 +48,20 @@ from .schemas import (
     TryRequest,
     UserRead,
 )
+
+VERIFICATION_SENSITIVE_FIELDS = frozenset({
+    "reference_solution",
+    "reference_language",
+    "brute_force_solution",
+    "generator_source",
+    "gen_small_source",
+    "validate_source",
+    "checker_kind",
+    "custom_checker",
+    "start_n",
+    "max_n",
+    "rubric",
+})
 
 
 @asynccontextmanager
@@ -97,6 +121,7 @@ def _question_summary(q: Question, test_count: int) -> QuestionSummary:
 
 def _question_detail(q: Question, tests: list[TestCase]) -> QuestionDetail:
     assert q.id is not None
+    usage = list(q.llm_usage or [])
     return QuestionDetail(
         id=q.id,
         title=q.title,
@@ -120,7 +145,14 @@ def _question_detail(q: Question, tests: list[TestCase]) -> QuestionDetail:
         rubric=list(q.rubric),
         reference_solution=q.reference_solution,
         reference_language=q.reference_language,
+        brute_force_solution=q.brute_force_solution or "",
+        gen_small_source=q.gen_small_source or "",
+        validate_source=q.validate_source or "",
+        raw_prompt=q.raw_prompt or "",
         samples=list(q.samples),
+        verification_results=dict(q.verification_results or {}),
+        llm_usage=usage,
+        llm_summary=summarize_llm_usage(usage),
         test_cases=[
             TestCaseRead(
                 id=t.id,
@@ -135,6 +167,241 @@ def _question_detail(q: Question, tests: list[TestCase]) -> QuestionDetail:
             if t.id is not None
         ],
     )
+
+
+def _job_read(job: QuestionJob) -> JobRead:
+    assert job.id is not None
+    return JobRead(
+        id=job.id,
+        question_id=job.question_id,
+        kind=job.kind,
+        status=job.status,
+        step=job.step,
+        progress=job.progress,
+        error=job.error,
+        created_at=job.created_at,
+        updated_at=job.updated_at,
+    )
+
+
+def _mark_verification_stale(q: Question, reason: str) -> None:
+    q.status = "draft"
+    vr = dict(q.verification_results or {})
+    if vr:
+        vr["stale"] = True
+        vr["stale_reason"] = reason
+        q.verification_results = vr
+
+
+def _update_job(job_id: int, **fields) -> None:
+    with Session(engine) as session:
+        job = session.get(QuestionJob, job_id)
+        if job is None:
+            return
+        for k, v in fields.items():
+            setattr(job, k, v)
+        job.updated_at = utcnow()
+        session.add(job)
+        session.commit()
+
+
+def _run_generate_job(
+    job_id: int,
+    owner_id: int,
+    raw_text: str,
+    recruiter_samples: list[dict],
+) -> None:
+    _update_job(job_id, status="running", step="Preparing draft request…", progress=5)
+    model = llm_mod.default_model()
+    if model is None:
+        _update_job(job_id, status="failed", step="Failed", error="OPENAI_API_KEY is not configured.", progress=100)
+        return
+
+    def _on_progress(step: str, pct: int) -> None:
+        _update_job(job_id, status="running", step=step, progress=pct)
+
+    try:
+        res = generate_and_verify(
+            raw_text,
+            model,
+            recruiter_samples=recruiter_samples or None,
+            on_progress=_on_progress,
+        )
+    except (AuthoringError, SandboxError) as e:
+        _update_job(job_id, status="failed", step="Failed", error=str(e), progress=100)
+        return
+    except Exception as e:  # noqa: BLE001
+        _update_job(job_id, status="failed", step="Failed", error=f"Unexpected error: {e}", progress=100)
+        return
+
+    draft = res["draft"]
+    verification = {
+        "gates": res["gates"],
+        "verified": res["verified"],
+        "sandbox": res["sandbox"],
+        "verified_at": res["verified_at"],
+        "repair_attempted": res["repair_attempted"],
+        "repaired_from_gates": res["repaired_from_gates"],
+        "repair_error": res.get("repair_error"),
+        "stale": False,
+    }
+    with Session(engine) as session:
+        q = Question(
+            owner_id=owner_id,
+            title=draft.title.strip(),
+            difficulty=draft.difficulty.strip() or "Medium",
+            statement=draft.statement,
+            input_format=draft.input_format,
+            output_format=draft.output_format,
+            constraints=draft.constraints,
+            starter=draft.starter,
+            checker_kind=draft.checker_kind,
+            custom_checker=draft.custom_checker,
+            generator_source=draft.gen_source,
+            gen_small_source=draft.gen_small_source,
+            validate_source=draft.validate_source,
+            raw_prompt=raw_text,
+            start_n=draft.start_n,
+            max_n=draft.max_n,
+            target_tier=draft.target_tier,
+            rubric=[c.model_dump() for c in draft.rubric],
+            reference_solution=draft.reference_solution,
+            reference_language="python",
+            brute_force_solution=draft.brute_force_solution,
+            samples=[],
+            verification_results=verification,
+            llm_usage=res["llm_usage"],
+            status="verified" if res["verified"] else "draft",
+        )
+        session.add(q)
+        session.flush()
+        assert q.id is not None
+
+        computed_by_input = {t["input_text"]: t["expected_output"] for t in res["computed_tests"]}
+        order = 0
+        for s in draft.sample_tests:
+            expected = computed_by_input.get(s.input_text, s.expected_output)
+            session.add(
+                TestCase(
+                    question_id=q.id,
+                    input_text=s.input_text,
+                    expected_output=expected,
+                    is_sample=True,
+                    origin="author",
+                    order=order,
+                )
+            )
+            order += 1
+        for inp in draft.edge_case_inputs:
+            session.add(
+                TestCase(
+                    question_id=q.id,
+                    input_text=inp,
+                    expected_output=computed_by_input.get(inp, ""),
+                    is_sample=False,
+                    origin="generated",
+                    order=order,
+                )
+            )
+            order += 1
+
+        job = session.get(QuestionJob, job_id)
+        if job is not None:
+            job.question_id = q.id
+            job.status = "done"
+            job.step = "Verified and ready for review." if res["verified"] else "Draft saved — review failing gates."
+            job.progress = 100
+            job.updated_at = utcnow()
+            session.add(job)
+        session.commit()
+
+
+def _run_verify_job(job_id: int, question_id: int) -> None:
+    _update_job(job_id, status="running", step="Running verification gates G1–G7…", progress=25)
+    with Session(engine) as session:
+        q = session.get(Question, question_id)
+        if q is None:
+            _update_job(job_id, status="failed", step="Failed", error="Question not found.", progress=100)
+            return
+        tests = _ordered_tests(question_id, session)
+        samples = [
+            {"input_text": t.input_text, "expected_output": t.expected_output}
+            for t in tests
+            if t.is_sample
+        ]
+        edge_cases = [t.input_text for t in tests if not t.is_sample and t.origin == "generated"]
+        extra_tests = [
+            {
+                "input_text": t.input_text,
+                "expected_output": t.expected_output,
+                "is_sample": False,
+                "origin": t.origin,
+            }
+            for t in tests
+            if not t.is_sample and t.origin != "generated"
+        ]
+        payload = {
+            "reference_solution": q.reference_solution,
+            "brute_force_solution": q.brute_force_solution or "",
+            "gen_small_source": q.gen_small_source or "",
+            "gen_source": q.generator_source,
+            "validate_source": q.validate_source or "",
+            "checker_kind": q.checker_kind,
+            "custom_checker": q.custom_checker,
+            "samples": samples,
+            "edge_cases": edge_cases,
+            "extra_tests": extra_tests,
+            "start_n": q.start_n,
+            "max_n": q.max_n,
+            "rubric": list(q.rubric or []),
+            "language": q.reference_language or "python",
+        }
+
+    try:
+        res = run_all_gates(**payload)
+    except SandboxError as e:
+        _update_job(job_id, status="failed", step="Failed", error=str(e), progress=100)
+        return
+    except Exception as e:  # noqa: BLE001
+        _update_job(job_id, status="failed", step="Failed", error=f"Unexpected error: {e}", progress=100)
+        return
+
+    with Session(engine) as session:
+        q = session.get(Question, question_id)
+        if q is None:
+            _update_job(job_id, status="failed", step="Failed", error="Question not found.", progress=100)
+            return
+        computed_by_input = {t["input_text"]: t["expected_output"] for t in res["computed_tests"]}
+        tests = _ordered_tests(question_id, session)
+        for tc in tests:
+            if tc.input_text in computed_by_input:
+                new_exp = computed_by_input[tc.input_text]
+                if tc.expected_output != new_exp:
+                    tc.expected_output = new_exp
+                    session.add(tc)
+        prev_vr = dict(q.verification_results or {})
+        q.verification_results = {
+            "gates": res["gates"],
+            "verified": res["verified"],
+            "sandbox": res["sandbox"],
+            "verified_at": res["verified_at"],
+            "repair_attempted": prev_vr.get("repair_attempted", False),
+            "repaired_from_gates": prev_vr.get("repaired_from_gates", []),
+            "repair_error": prev_vr.get("repair_error"),
+            "stale": False,
+        }
+        q.status = "verified" if res["verified"] else "draft"
+        q.updated_at = utcnow()
+        session.add(q)
+
+        job = session.get(QuestionJob, job_id)
+        if job is not None:
+            job.status = "done"
+            job.step = "All required gates passed." if res["verified"] else "Checks complete — some gates failed."
+            job.progress = 100
+            job.updated_at = utcnow()
+            session.add(job)
+        session.commit()
 
 
 def question_to_spec(q: Question, tests: list[TestCase]) -> QuestionSpec:
@@ -322,14 +589,29 @@ def update_question(
 ):
     q = get_owned_question(question_id, user, session)
     data = req.model_dump(exclude_unset=True)
+    if "status" in data and data["status"] in ("verified", "published"):
+        if data["status"] != q.status:
+            raise HTTPException(
+                400,
+                "Status cannot be set directly to verified or published. "
+                "Re-run checks to verify, then use /publish.",
+            )
     if "rubric" in data and data["rubric"] is not None:
         data["rubric"] = [c.model_dump() for c in req.rubric or []]
     if "samples" in data and data["samples"] is not None:
         data["samples"] = [s.model_dump() for s in req.samples or []]
+
+    changed_sensitive: list[str] = []
     for field_name, value in data.items():
+        if field_name in VERIFICATION_SENSITIVE_FIELDS and getattr(q, field_name) != value:
+            changed_sensitive.append(field_name)
         setattr(q, field_name, value)
     if q.checker_kind == "custom" and not (q.custom_checker or "").strip():
         raise HTTPException(400, "custom_checker is required when checker_kind is 'custom'")
+    if changed_sensitive:
+        _mark_verification_stale(
+            q, f"Edited {', '.join(sorted(changed_sensitive))}; re-run checks to verify."
+        )
     q.updated_at = utcnow()
     session.add(q)
     session.commit()
@@ -392,6 +674,7 @@ def create_test(
         order=req.order,
     )
     q.updated_at = utcnow()
+    _mark_verification_stale(q, "Test case added; re-run checks to verify.")
     session.add(tc)
     session.add(q)
     session.commit()
@@ -423,8 +706,13 @@ def update_test(
     ).first()
     if tc is None:
         raise HTTPException(404, "Test case not found")
+    changed = False
     for field_name, value in req.model_dump(exclude_unset=True).items():
+        if getattr(tc, field_name) != value:
+            changed = True
         setattr(tc, field_name, value)
+    if changed:
+        _mark_verification_stale(q, "Test case edited; re-run checks to verify.")
     q.updated_at = utcnow()
     session.add(tc)
     session.add(q)
@@ -456,10 +744,110 @@ def delete_test(
     ).first()
     if tc is None:
         raise HTTPException(404, "Test case not found")
+    _mark_verification_stale(q, "Test case deleted; re-run checks to verify.")
     q.updated_at = utcnow()
     session.delete(tc)
     session.add(q)
     session.commit()
+
+
+# --- AI authoring, verification gates, background jobs, publish ---------------
+
+@app.post("/api/questions/generate", response_model=JobRead, status_code=status.HTTP_202_ACCEPTED)
+def generate_question(
+    req: QuestionGenerateRequest,
+    user: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
+):
+    assert user.id is not None
+    if llm_mod.default_model() is None:
+        raise HTTPException(503, "OPENAI_API_KEY is not configured on the server.")
+    job = QuestionJob(
+        owner_id=user.id,
+        question_id=None,
+        kind="generate",
+        status="queued",
+        step="Queued for drafting…",
+        progress=0,
+    )
+    session.add(job)
+    session.commit()
+    session.refresh(job)
+    assert job.id is not None
+    recruiter_samples = [s.model_dump() for s in req.sample_tests]
+    worker = threading.Thread(
+        target=_run_generate_job,
+        args=(job.id, user.id, req.raw_text, recruiter_samples),
+        daemon=True,
+    )
+    worker.start()
+    return _job_read(job)
+
+
+@app.post("/api/questions/{question_id}/verify", response_model=JobRead, status_code=status.HTTP_202_ACCEPTED)
+def verify_question(
+    question_id: int,
+    user: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
+):
+    q = get_owned_question(question_id, user, session)
+    assert user.id is not None and q.id is not None
+    job = QuestionJob(
+        owner_id=user.id,
+        question_id=q.id,
+        kind="verify",
+        status="queued",
+        step="Queued for verification…",
+        progress=0,
+    )
+    session.add(job)
+    session.commit()
+    session.refresh(job)
+    assert job.id is not None
+    worker = threading.Thread(
+        target=_run_verify_job,
+        args=(job.id, q.id),
+        daemon=True,
+    )
+    worker.start()
+    return _job_read(job)
+
+
+@app.post("/api/questions/{question_id}/publish", response_model=QuestionDetail)
+def publish_question(
+    question_id: int,
+    user: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
+):
+    q = get_owned_question(question_id, user, session)
+    assert q.id is not None
+    if q.status == "published":
+        return _question_detail(q, _ordered_tests(q.id, session))
+    if q.status != "verified":
+        raise HTTPException(
+            400,
+            "Only verified questions can be published. Pass gates G1–G5 and G7 first.",
+        )
+    q.status = "published"
+    q.updated_at = utcnow()
+    session.add(q)
+    session.commit()
+    session.refresh(q)
+    return _question_detail(q, _ordered_tests(q.id, session))
+
+
+@app.get("/api/jobs/{job_id}", response_model=JobRead)
+def get_job(
+    job_id: int,
+    user: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
+):
+    job = session.exec(
+        select(QuestionJob).where(QuestionJob.id == job_id, QuestionJob.owner_id == user.id)
+    ).first()
+    if job is None:
+        raise HTTPException(404, "Job not found")
+    return _job_read(job)
 
 
 # --- grading ("try this question") ------------------------------------------

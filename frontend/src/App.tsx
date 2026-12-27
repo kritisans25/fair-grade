@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link, Navigate, Route, Routes, useNavigate } from 'react-router-dom'
 import * as api from './api'
 import Login from './pages/Login'
+import QuestionNew from './pages/QuestionNew'
+import QuestionReview from './pages/QuestionReview'
 import QuestionTry from './pages/QuestionTry'
 import Questions from './pages/Questions'
 import Signup from './pages/Signup'
@@ -81,6 +83,22 @@ export default function App() {
             element={
               user
                 ? <Questions onUnauthorized={handleUnauthorized} />
+                : <Navigate to="/login" replace />
+            }
+          />
+          <Route
+            path="/questions/new"
+            element={
+              user
+                ? <QuestionNew onUnauthorized={handleUnauthorized} />
+                : <Navigate to="/login" replace />
+            }
+          />
+          <Route
+            path="/questions/:id/review"
+            element={
+              user
+                ? <QuestionReview onUnauthorized={handleUnauthorized} />
                 : <Navigate to="/login" replace />
             }
           />

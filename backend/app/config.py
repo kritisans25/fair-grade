@@ -30,6 +30,16 @@ def _float(name: str, default: float) -> float:
         return default
 
 
+def _optional_float(name: str) -> float | None:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return None
+    try:
+        return float(raw)
+    except ValueError:
+        return None
+
+
 def _bool(name: str, default: bool) -> bool:
     raw = os.environ.get(name)
     if raw is None:
@@ -68,6 +78,8 @@ class Settings:
     sandbox: str = field(default_factory=lambda: os.environ.get("SANDBOX", "auto").lower())
     sandbox_image: str = field(default_factory=lambda: os.environ.get("SANDBOX_IMAGE", "python:3.12-slim"))
     sandbox_timeout: float = field(default_factory=lambda: _float("SANDBOX_TIMEOUT", 60))
+    # Default in sandbox.py: 180s in Docker, 300s in local mode.
+    verify_timeout: float | None = field(default_factory=lambda: _optional_float("VERIFY_TIMEOUT"))
     # A repair counts as a "small slip" only if it changes at most this share of tokens.
     minor_repair_max_ratio: float = field(default_factory=lambda: _float("MINOR_REPAIR_MAX_RATIO", 0.12))
     weights: Weights = field(default_factory=lambda: Weights(

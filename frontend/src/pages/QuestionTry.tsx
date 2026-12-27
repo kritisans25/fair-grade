@@ -101,7 +101,10 @@ function QuestionTryInner({ id, onUnauthorized }: { id: string; onUnauthorized: 
       <section className="paper question" aria-label="Try this question">
         <div className="question-bar">
           <Link to="/questions" className="back-link">← My questions</Link>
-          <span className={`badge status-${question.status}`}>{question.status}</span>
+          <div className="row-actions">
+            <Link to={`/questions/${question.id}/review`} className="back-link">Review &amp; gates</Link>
+            <span className={`badge status-${question.status}`}>{question.status}</span>
+          </div>
         </div>
 
         <div className="prompt">

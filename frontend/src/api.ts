@@ -1,4 +1,14 @@
-import type { GradeResult, Health, QuestionDetail, QuestionSummary, User } from './types'
+import type {
+  GradeResult,
+  Health,
+  QuestionDetail,
+  QuestionJob,
+  QuestionSummary,
+  QuestionUpdatePayload,
+  SampleTestInput,
+  TestCase,
+  User,
+} from './types'
 
 export class ApiError extends Error {
   status: number
@@ -60,3 +70,49 @@ export const tryQuestion = (id: number | string, code: string) =>
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ code }),
   })
+
+export const generateQuestion = (raw_text: string, sample_tests: SampleTestInput[]) =>
+  call<QuestionJob>('/api/questions/generate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ raw_text, sample_tests }),
+  })
+
+export const getJob = (jobId: number) => call<QuestionJob>(`/api/jobs/${jobId}`)
+
+export const updateQuestion = (id: number | string, payload: QuestionUpdatePayload) =>
+  call<QuestionDetail>(`/api/questions/${id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+
+export const verifyQuestion = (id: number | string) =>
+  call<QuestionJob>(`/api/questions/${id}/verify`, { method: 'POST' })
+
+export const publishQuestion = (id: number | string) =>
+  call<QuestionDetail>(`/api/questions/${id}/publish`, { method: 'POST' })
+
+export const createTestCase = (
+  questionId: number | string,
+  payload: { input_text: string; expected_output: string; is_sample: boolean; origin: 'author' | 'generated'; order: number },
+) =>
+  call<TestCase>(`/api/questions/${questionId}/tests`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+
+export const updateTestCase = (
+  questionId: number | string,
+  testId: number,
+  payload: { input_text?: string; expected_output?: string; is_sample?: boolean },
+) =>
+  call<TestCase>(`/api/questions/${questionId}/tests/${testId}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+
+export const deleteTestCase = (questionId: number | string, testId: number) =>
+  call<void>(`/api/questions/${questionId}/tests/${testId}`, { method: 'DELETE' })

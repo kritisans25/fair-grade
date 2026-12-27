@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import time
+from dataclasses import dataclass
 from typing import Protocol
 
 from ..config import settings
@@ -10,6 +12,30 @@ from .spec import QuestionSpec
 
 class LLMError(RuntimeError):
     pass
+
+
+@dataclass(frozen=True)
+class LLMCallRecord:
+    purpose: str
+    model: str
+    prompt_tokens: int
+    completion_tokens: int
+    total_tokens: int
+    elapsed_s: float
+    ok: bool = True
+    error: str | None = None
+
+    def to_dict(self) -> dict:
+        return {
+            "purpose": self.purpose,
+            "model": self.model,
+            "prompt_tokens": self.prompt_tokens,
+            "completion_tokens": self.completion_tokens,
+            "total_tokens": self.total_tokens,
+            "elapsed_s": round(self.elapsed_s, 3),
+            "ok": self.ok,
+            "error": self.error,
+        }
 
 
 class JSONModel(Protocol):
@@ -24,10 +50,16 @@ class OpenAIModel:
         self.model = model
         self.temperature = temperature
 
-    def complete_json(self, system: str, user: str) -> dict:
+    def complete_json_with_usage(
+        self, system: str, user: str, purpose: str = "general"
+    ) -> tuple[dict, LLMCallRecord]:
         kwargs = {}
         if self.temperature:  # reasoning models reject a temperature, so only send one if asked
             kwargs["temperature"] = float(self.temperature)
+        t0 = time.perf_counter()
+        prompt_tokens = 0
+        completion_tokens = 0
+        total_tokens = 0
         try:
             resp = self.client.chat.completions.create(
                 model=self.model,
@@ -35,13 +67,110 @@ class OpenAIModel:
                 response_format={"type": "json_object"},
                 **kwargs,
             )
+            usage = getattr(resp, "usage", None)
+            if usage is not None:
+                prompt_tokens = int(getattr(usage, "prompt_tokens", 0) or 0)
+                completion_tokens = int(getattr(usage, "completion_tokens", 0) or 0)
+                total_tokens = int(getattr(usage, "total_tokens", 0) or (prompt_tokens + completion_tokens))
         except Exception as e:  # noqa: BLE001 - surface any API failure as one error type
-            raise LLMError(f"OpenAI request failed: {e}") from e
+            rec = LLMCallRecord(
+                purpose=purpose,
+                model=self.model,
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                total_tokens=total_tokens,
+                elapsed_s=time.perf_counter() - t0,
+                ok=False,
+                error=str(e),
+            )
+            raise LLMError(f"OpenAI request failed: {e}", ) from e
+        elapsed = time.perf_counter() - t0
         text = resp.choices[0].message.content or "{}"
         try:
-            return json.loads(text)
+            parsed = json.loads(text)
         except json.JSONDecodeError as e:
-            raise LLMError("Model did not return valid JSON") from e
+            rec = LLMCallRecord(
+                purpose=purpose,
+                model=self.model,
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                total_tokens=total_tokens,
+                elapsed_s=elapsed,
+                ok=False,
+                error="Model did not return valid JSON",
+            )
+            raise LLMJSONError("Model did not return valid JSON", record=rec, raw_text=text) from e
+        rec = LLMCallRecord(
+            purpose=purpose,
+            model=getattr(resp, "model", None) or self.model,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            total_tokens=total_tokens,
+            elapsed_s=elapsed,
+            ok=True,
+        )
+        return parsed, rec
+
+    def complete_json(self, system: str, user: str) -> dict:
+        data, _ = self.complete_json_with_usage(system, user)
+        return data
+
+
+class LLMJSONError(LLMError):
+    """Raised when the model returns invalid JSON, retaining usage metadata if available."""
+
+    def __init__(self, message: str, record: LLMCallRecord | None = None, raw_text: str = ""):
+        super().__init__(message)
+        self.record = record
+        self.raw_text = raw_text
+
+
+def call_json_with_usage(model: JSONModel, system: str, user: str, purpose: str) -> tuple[dict, LLMCallRecord]:
+    """Call `model` and return `(parsed_dict, LLMCallRecord)` even for simple FakeModel doubles."""
+    with_usage = getattr(model, "complete_json_with_usage", None)
+    if callable(with_usage):
+        return with_usage(system, user, purpose=purpose)
+    t0 = time.perf_counter()
+    model_name = getattr(model, "model", None) or model.__class__.__name__
+    try:
+        raw = model.complete_json(system, user)
+    except LLMJSONError:
+        raise
+    except Exception as e:
+        elapsed = time.perf_counter() - t0
+        if isinstance(e, LLMError):
+            raise
+        raise LLMError(str(e)) from e
+    elapsed = time.perf_counter() - t0
+    if isinstance(raw, str):
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError as e:
+            rec = LLMCallRecord(
+                purpose=purpose, model=str(model_name),
+                prompt_tokens=0, completion_tokens=0, total_tokens=0,
+                elapsed_s=elapsed, ok=False, error="Model did not return valid JSON",
+            )
+            raise LLMJSONError("Model did not return valid JSON", record=rec, raw_text=raw) from e
+    elif isinstance(raw, dict):
+        data = raw
+    else:
+        rec = LLMCallRecord(
+            purpose=purpose, model=str(model_name),
+            prompt_tokens=0, completion_tokens=0, total_tokens=0,
+            elapsed_s=elapsed, ok=False, error=f"Expected JSON object, got {type(raw).__name__}",
+        )
+        raise LLMJSONError(rec.error or "Invalid JSON response", record=rec)
+    usage = getattr(model, "last_usage", None) or {}
+    pt = int(usage.get("prompt_tokens", 0) or 0)
+    ct = int(usage.get("completion_tokens", 0) or 0)
+    tt = int(usage.get("total_tokens", 0) or (pt + ct))
+    rec = LLMCallRecord(
+        purpose=purpose, model=str(model_name),
+        prompt_tokens=pt, completion_tokens=ct, total_tokens=tt,
+        elapsed_s=elapsed, ok=True,
+    )
+    return data, rec
 
 
 def default_model() -> JSONModel | None:

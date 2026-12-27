@@ -22,7 +22,7 @@ os.environ["DATABASE_URL"] = f"sqlite:///{(_TMP_DB_DIR / 'test.db').as_posix()}"
 sys.path.insert(0, str(BACKEND_DIR))
 
 from app.db import engine  # noqa: E402
-from app.models import Question, TestCase, User  # noqa: E402
+from app.models import Question, QuestionJob, TestCase, User  # noqa: E402
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -36,6 +36,7 @@ def migrated_db():
 @pytest.fixture()
 def db_session(migrated_db):
     with Session(engine) as session:
+        session.exec(delete(QuestionJob))
         session.exec(delete(TestCase))
         session.exec(delete(Question))
         session.exec(delete(User))

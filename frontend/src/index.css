@@ -268,3 +268,78 @@ details summary { cursor: pointer; color: var(--ink-soft); font-size: 0.92rem; m
   .ring path { animation: none; stroke-dashoffset: 0; }
   .marking .hand { animation: none; }
 }
+
+/* ---------- authoring & review pages ---------- */
+.head-actions, .row-actions, .review-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.primary-link { background: var(--ink); color: #fff; }
+.primary-link:hover { background: #2c3a52; color: #fff; }
+.bare-bar { padding: 0 0 12px; border-bottom: 0; }
+
+.review-wrap { max-width: 1120px; margin: 0 auto; }
+.review-sheet { padding: 24px 28px 36px; display: grid; gap: 20px; }
+.review-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 16px; border-bottom: 1px solid var(--rule); padding-bottom: 16px; }
+.review-top h1 { margin: 4px 0; font-size: 1.7rem; line-height: 1.2; }
+.publish-btn { min-width: 120px; padding: 8px 18px; }
+.publish-btn:disabled { cursor: not-allowed; opacity: 0.45; }
+
+.review-section { border-top: 1px solid var(--rule); padding-top: 20px; display: grid; gap: 12px; }
+.review-section h2 { margin: 0; font-size: 1.2rem; }
+.review-section h3 { margin: 0; font-size: 1rem; }
+
+.job-banner { border: 1px solid #bfdbfe; background: #eff6ff; border-radius: 4px; padding: 12px 16px; display: grid; gap: 8px; }
+.job-head { display: flex; justify-content: space-between; gap: 12px; font-size: 0.95rem; }
+.progress-track { height: 8px; background: #dbeafe; border-radius: 999px; overflow: hidden; }
+.progress-fill { height: 100%; background: #1d4ed8; transition: width 0.25s ease; }
+
+.stale-banner { border-left: 4px solid #b45309; background: #fffbeb; padding: 10px 14px; font-size: 0.94rem; }
+
+.gates-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+.gate-card { border: 1px solid var(--rule); border-radius: 4px; padding: 12px 14px; background: var(--sheet); display: grid; gap: 8px; align-content: start; }
+.gate-card.gate-pass { border-color: color-mix(in srgb, var(--pass) 45%, white); background: #f4fbf7; }
+.gate-card.gate-fail { border-color: color-mix(in srgb, var(--pen) 45%, white); background: #fdf5f6; }
+.gate-card.gate-warn { border-color: #f59e0b; background: #fffbeb; }
+.gate-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.gate-detail { margin: 0; font-size: 0.9rem; color: var(--ink); }
+.badge.gate-pass { color: var(--pass); border-color: color-mix(in srgb, var(--pass) 45%, white); background: #eff8f3; }
+.badge.gate-fail { color: var(--pen); border-color: color-mix(in srgb, var(--pen) 45%, white); background: #fdf1f3; }
+.badge.gate-warn { color: #b45309; border-color: #f59e0b; background: #fef3c7; }
+.gate-cx { display: grid; gap: 6px; font-size: 0.85rem; }
+.gate-cx .code, .gate-cx .err { margin-top: 2px; padding: 6px 8px; border-radius: 3px; white-space: pre-wrap; }
+
+.usage-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+.usage-table th, .usage-table td { text-align: left; padding: 6px 8px; border-top: 1px solid var(--rule); }
+.usage-table th { color: var(--ink-soft); font-size: 0.82rem; font-weight: 700; }
+
+.author-form { display: grid; gap: 14px; }
+.author-form label { display: grid; gap: 5px; font-size: 0.9rem; font-weight: 700; }
+.author-form input, .author-form select, .author-form textarea,
+.test-edit-row textarea, .add-test-box textarea {
+  font: inherit; font-weight: 400; padding: 8px 10px; border: 1px solid var(--rule);
+  border-radius: 4px; background: var(--sheet); color: var(--ink); width: 100%;
+}
+.author-form textarea.mono, .test-edit-row textarea.mono, .add-test-box textarea.mono, .mono {
+  font-family: var(--mono); font-size: 0.84rem; line-height: 1.45;
+}
+.field-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.field-row.two-col { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.inline-actions { padding: 4px 0 0; }
+
+.samples-editor, .rubric-editor { display: grid; gap: 10px; }
+.sample-pair { display: grid; grid-template-columns: 1fr 1fr auto; gap: 10px; align-items: end; padding: 10px; background: var(--paper); border-radius: 4px; }
+.remove-btn { margin-bottom: 4px; }
+
+.rubric-row { display: grid; grid-template-columns: 160px minmax(0, 1fr) 80px auto; gap: 8px; align-items: center; }
+
+.test-edit-list { display: grid; gap: 10px; }
+.test-edit-row { border: 1px solid var(--rule); border-radius: 4px; padding: 10px 12px; display: grid; gap: 8px; background: var(--paper); }
+.test-edit-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.test-edit-btns { display: flex; gap: 8px; }
+.add-test-box { border: 1px dashed var(--rule); border-radius: 4px; padding: 12px; display: grid; gap: 10px; }
+.checkbox-inline { display: inline-flex !important; align-items: center; gap: 6px; font-weight: 400 !important; font-size: 0.88rem; }
+.checkbox-inline input { width: auto; }
+
+@media (max-width: 820px) {
+  .field-row, .field-row.two-col, .sample-pair, .rubric-row { grid-template-columns: minmax(0, 1fr); }
+  .review-sheet { padding: 18px 16px 28px; }
+}

@@ -110,9 +110,11 @@ def test_question_crud_and_cross_recruiter_404(db_session):
     qid = created.json()["id"]
     tid = created.json()["test_cases"][0]["id"]
 
-    # Owner can list, read, update question & test cases
+    # Owner can list, read, update question & test cases (but cannot bypass gates via PATCH)
     assert len(alice.get("/api/questions").json()) == 1
-    assert alice.patch(f"/api/questions/{qid}", json={"status": "verified"}).json()["status"] == "verified"
+    assert alice.patch(f"/api/questions/{qid}", json={"status": "verified"}).status_code == 400
+    assert alice.patch(f"/api/questions/{qid}", json={"status": "published"}).status_code == 400
+    assert alice.patch(f"/api/questions/{qid}", json={"title": "Echo Int v2"}).json()["title"] == "Echo Int v2"
     added_test = alice.post(f"/api/questions/{qid}/tests", json={
         "input_text": "42\n", "expected_output": "42", "is_sample": False, "order": 1,
     })
