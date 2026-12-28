@@ -1,8 +1,12 @@
 """Hostile submissions, checkers, and start-up subtraction in the sandbox."""
+import dataclasses
+import subprocess
+
 import pytest
 
+from app.grader import sandbox as sandbox_mod
 from app.grader.pipeline import build_job
-from app.grader.sandbox import run_harness, sandbox_mode
+from app.grader.sandbox import CONTAINER_LABEL, run_harness, sandbox_mode
 from app.grader.spec import Criterion, QuestionSpec
 from app.seed import SEED_QUESTIONS
 
@@ -213,3 +217,27 @@ def test_startup_subtraction_is_applied():
     assert g["startup_ms"] > 0
     assert len(g["points"]) == 3
     assert all(p["ms"] >= 35.0 for p in g["points"])
+
+
+@pytest.mark.skipif(
+    sandbox_mode() != "docker",
+    reason="Docker container leak check requires SANDBOX=docker",
+)
+def test_timeout_leaves_no_docker_container_behind(monkeypatch):
+    monkeypatch.setattr(
+        sandbox_mod,
+        "settings",
+        dataclasses.replace(sandbox_mod.settings, sandbox_timeout=2.0),
+    )
+    job = _mini_job(test_timeout=30.0)
+    r = _run("while True:\n    pass\n", job)
+    assert r["fatal"] is not None and r["fatal"]["kind"] == "timeout"
+
+    ps = subprocess.run(
+        ["docker", "ps", "--filter", f"label={CONTAINER_LABEL}", "-q"],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=True,
+    )
+    assert ps.stdout.strip() == "", f"Leaked container(s): {ps.stdout.strip()}"

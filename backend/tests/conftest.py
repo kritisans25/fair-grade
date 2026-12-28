@@ -22,11 +22,13 @@ os.environ["DATABASE_URL"] = f"sqlite:///{(_TMP_DB_DIR / 'test.db').as_posix()}"
 sys.path.insert(0, str(BACKEND_DIR))
 
 from app.db import engine  # noqa: E402
+from app.grader.sandbox import cleanup_leftover_containers  # noqa: E402
 from app.models import Question, QuestionJob, TestCase, User  # noqa: E402
 
 
 @pytest.fixture(scope="session", autouse=True)
 def migrated_db():
+    cleanup_leftover_containers()
     cfg = Config(str(BACKEND_DIR / "alembic.ini"))
     cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
     cfg.set_main_option("sqlalchemy.url", os.environ["DATABASE_URL"])

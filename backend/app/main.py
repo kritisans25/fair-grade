@@ -30,7 +30,7 @@ from .grader.authoring import (
     summarize_llm_usage,
 )
 from .grader.pipeline import grade
-from .grader.sandbox import SandboxError, sandbox_mode
+from .grader.sandbox import SandboxError, cleanup_leftover_containers, sandbox_mode
 from .grader.spec import TIERS, Criterion, QuestionSpec
 from .models import Question, QuestionJob, TestCase, User, utcnow
 from .schemas import (
@@ -68,6 +68,7 @@ VERIFICATION_SENSITIVE_FIELDS = frozenset({
 async def lifespan(_app: FastAPI):
     if "PYTEST_CURRENT_TEST" not in os.environ:
         require_session_secret()
+    cleanup_leftover_containers()
     yield
 
 
