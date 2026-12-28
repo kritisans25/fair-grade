@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom'
 import * as api from '../api'
 import type { GateResult, QuestionDetail, QuestionJob, RubricCriterion, TestCase } from '../types'
 
-const GATE_ORDER = ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7'] as const
+const GATE_ORDER = ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8'] as const
 const TIER_LABELS = ['O(1) / O(log n)', 'O(n)', 'O(n log n)', 'O(n²)', 'O(n³) or worse']
 
 interface FormState {
@@ -369,9 +369,9 @@ function QuestionReviewInner({ id, onUnauthorized }: { id: string; onUnauthorize
         )}
 
         <section className="review-section">
-          <h2>Verification gates (G1–G7)</h2>
+          <h2>Verification gates (G1–G8)</h2>
           <p className="hint">
-            Status becomes <strong>verified</strong> when G1–G5 and G7 pass. G6 warns when brute force is not
+            Status becomes <strong>verified</strong> when G1–G5, G7, and G8 pass. G6 warns when brute force is not
             separated from the reference solution.
           </p>
           <div className="gates-grid">

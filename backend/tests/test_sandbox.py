@@ -127,8 +127,8 @@ def test_fork_loop_is_contained():
     )
     r = _run(code, _mini_job(test_timeout=1.5))
     assert r["fatal"] is None
-    assert "Time limit" in (r["tests"][0]["error"] or "")
-    assert r["tests"][1]["passed"]
+    assert "Time limit" in (r["tests"][0]["error"] or ""), r["tests"][0]
+    assert r["tests"][1]["passed"], r["tests"][1]
 
 
 def test_read_etc_passwd_works_and_write_fails():

@@ -15,6 +15,8 @@ _TMP_DB_DIR = Path(tempfile.mkdtemp(prefix="fairgrade-testdb-"))
 atexit.register(lambda: shutil.rmtree(_TMP_DB_DIR, ignore_errors=True))
 
 os.environ.setdefault("SANDBOX", "local")
+os.environ.setdefault("CROSS_CHECK_COUNT", "30")
+os.environ.setdefault("CHECKER_STRICTNESS_COUNT", "10")
 os.environ["OPENAI_API_KEY"] = ""  # tests never call the real API
 os.environ["SESSION_SECRET"] = "test-session-secret-not-for-prod"
 os.environ["DATABASE_URL"] = f"sqlite:///{(_TMP_DB_DIR / 'test.db').as_posix()}"

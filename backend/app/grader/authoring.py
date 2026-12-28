@@ -14,8 +14,8 @@ from . import llm as llm_mod
 from .sandbox import run_verify
 from .spec import TIERS
 
-REQUIRED_GATES = ("G1", "G2", "G3", "G4", "G5", "G7")
-REPAIRABLE_GATES = ("G1", "G2", "G3")
+REQUIRED_GATES = ("G1", "G2", "G3", "G4", "G5", "G7", "G8")
+REPAIRABLE_GATES = ("G1", "G2", "G3", "G8")
 
 RUBRIC_MIN_CRITERIA = 3
 RUBRIC_MAX_CRITERIA = 5
@@ -102,7 +102,7 @@ DRAFT_SYSTEM = (
     "- gen_source: Python defining `def gen(n, rng) -> str:` generating worst-case valid inputs of size n (must satisfy validate() for all n in [start_n, max_n])\n"
     "- validate_source: Python defining `def validate(input_text) -> bool:` strictly enforcing input format and all constraints\n"
     "- checker_kind: 'tokens', 'float', or 'custom' (use 'custom' ONLY if multiple outputs are valid for the same input)\n"
-    "- custom_checker: Python defining `def check(input_text, expected_text, output_text) -> bool:` when checker_kind=='custom', else null\n"
+    "- custom_checker: Python defining `def check(input_text, expected_text, output_text) -> bool:` when checker_kind=='custom', else null (must strictly validate output_text against input_text and reject empty output, '-1' when a solution exists, garbage, and wrong values)\n"
     "- start_n: integer (typically 128 or 256)\n"
     "- max_n: integer (>= 10000; choose a size where the optimal reference still finishes well under 5s and brute force is clearly slower)\n"
     "- target_tier: integer 0..4 where 0='O(1)/O(log n)', 1='O(n)', 2='O(n log n)', 3='O(n^2)', 4='O(n^3) or worse'\n"
@@ -313,6 +313,7 @@ def _failed_sandbox_gates(reason: str) -> dict[str, dict]:
         "G4": "Expected outputs",
         "G5": "Speed",
         "G6": "Separation",
+        "G8": "Checker strictness",
     }
     return {
         gid: {
@@ -371,8 +372,9 @@ def run_all_gates(
         "start_n": start_n,
         "max_n": max_n,
         "test_timeout": 5.0,
-        "cross_check_count": 300,
+        "cross_check_count": settings.cross_check_count,
         "cross_check_timeout": 2.0,
+        "checker_strictness_count": settings.checker_strictness_count,
         "seed": 1234,
         "efficiency_weight": settings.weights.efficiency,
     }
@@ -431,7 +433,7 @@ def generate_and_verify(
     _progress(on_progress, "Drafting question specification with LLM…", 10)
     draft, usage = draft_question(raw_text, model, recruiter_samples=recruiter_samples)
 
-    _progress(on_progress, "Running verification gates G1–G7 in sandbox…", 35)
+    _progress(on_progress, "Running verification gates G1–G8 in sandbox…", 35)
     result = draft_to_verify_result(draft)
     gates = result["gates"]
 
@@ -456,7 +458,7 @@ def generate_and_verify(
             )
             usage.extend(repair_usage)
             draft = repaired_draft
-            _progress(on_progress, "Re-running all verification gates G1–G7…", 80)
+            _progress(on_progress, "Re-running all verification gates G1–G8…", 80)
             result = draft_to_verify_result(draft)
         except AuthoringError as e:
             usage.extend(e.usage)

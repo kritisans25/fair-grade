@@ -269,7 +269,7 @@ def _run_g2(validate_fn, validate_err: str | None, small_inputs: list[str],
 def _run_g3(ref_cmd: list[str] | None, ref_err: str | None,
             brute_cmd: list[str] | None, brute_err: str | None,
             small_inputs: list[str], gen_small_err: str | None,
-            job: dict, custom_fn) -> dict:
+            job: dict, custom_fn) -> tuple[dict, list[tuple[str, str, str]]]:
     if gen_small_err:
         return {
             "id": "G3",
@@ -278,7 +278,7 @@ def _run_g3(ref_cmd: list[str] | None, ref_err: str | None,
             "warning": False,
             "detail": f"gen_small error: {gen_small_err}",
             "counterexample": {"error": gen_small_err},
-        }
+        }, []
     if ref_cmd is None:
         return {
             "id": "G3",
@@ -287,7 +287,7 @@ def _run_g3(ref_cmd: list[str] | None, ref_err: str | None,
             "warning": False,
             "detail": f"Reference solution failed to compile: {ref_err}",
             "counterexample": {"error": ref_err},
-        }
+        }, []
     if brute_cmd is None:
         return {
             "id": "G3",
@@ -296,7 +296,7 @@ def _run_g3(ref_cmd: list[str] | None, ref_err: str | None,
             "warning": False,
             "detail": f"Brute-force solution failed to compile: {brute_err}",
             "counterexample": {"error": brute_err},
-        }
+        }, []
     if not small_inputs:
         return {
             "id": "G3",
@@ -305,7 +305,7 @@ def _run_g3(ref_cmd: list[str] | None, ref_err: str | None,
             "warning": False,
             "detail": "gen_small produced no inputs.",
             "counterexample": None,
-        }
+        }, []
 
     kind = job.get("checker", "tokens")
     timeout = float(job.get("cross_check_timeout", 2.0))
@@ -315,6 +315,8 @@ def _run_g3(ref_cmd: list[str] | None, ref_err: str | None,
     mismatches = 0
     smallest: tuple[tuple[int, int], dict] | None = None
     truncated = False
+    sample_pairs: list[tuple[str, str, str]] = []
+    g8_count = int(job.get("checker_strictness_count", 20))
 
     def _check_one(idx: int, inp: str) -> tuple[int, str, str | None, str | None, str | None]:
         rres = harness._run_process(ref_cmd, inp, timeout=timeout)
@@ -357,6 +359,8 @@ def _run_g3(ref_cmd: list[str] | None, ref_err: str | None,
                     break
                 checked += 1
                 idx, inp, ref_out, brute_out, err = fut.result()
+                if len(sample_pairs) < g8_count and ref_out is not None and brute_out is not None:
+                    sample_pairs.append((inp, ref_out, brute_out))
                 if err is not None:
                     _record_fail(idx, inp, ref_out, brute_out, err)
         finally:
@@ -368,6 +372,8 @@ def _run_g3(ref_cmd: list[str] | None, ref_err: str | None,
                 break
             checked += 1
             idx, inp, ref_out, brute_out, err = _check_one(i, inp)
+            if len(sample_pairs) < g8_count and ref_out is not None and brute_out is not None:
+                sample_pairs.append((inp, ref_out, brute_out))
             if err is not None:
                 _record_fail(idx, inp, ref_out, brute_out, err)
 
@@ -384,7 +390,7 @@ def _run_g3(ref_cmd: list[str] | None, ref_err: str | None,
             f"Found {mismatches} mismatch(es) across {checked} gen_small inputs; "
             f"showing the smallest counterexample."
         )
-    return {
+    gate = {
         "id": "G3",
         "name": "Cross-check",
         "passed": passed,
@@ -395,6 +401,7 @@ def _run_g3(ref_cmd: list[str] | None, ref_err: str | None,
         "total": len(small_inputs),
         "mismatches": mismatches,
     }
+    return gate, sample_pairs
 
 
 def _run_g4(ref_cmd: list[str] | None, ref_err: str | None, job: dict, custom_fn) -> tuple[dict, list[dict]]:
@@ -704,6 +711,142 @@ def _run_g6(runner, brute_path: str, brute_build_dir: str, brute_err: str | None
     }
 
 
+def _mutate_token(tok: str, delta: int) -> str:
+    try:
+        iv = int(tok)
+        return str(iv + delta)
+    except ValueError:
+        pass
+    try:
+        fv = float(tok)
+        return str(fv + float(delta))
+    except ValueError:
+        pass
+    low = tok.lower()
+    if low == "true":
+        return "false" if delta % 2 else "false_mut"
+    if low == "false":
+        return "true" if delta % 2 else "true_mut"
+    if low == "yes":
+        return "no" if delta % 2 else "no_mut"
+    if low == "no":
+        return "yes" if delta % 2 else "yes_mut"
+    return f"{tok}_mut{delta}"
+
+
+def _make_mutations(ref_out: str) -> list[str]:
+    """Build 3 distinct single-token mutated copies of the reference output."""
+    toks = ref_out.split()
+    if not toks:
+        return ["0", "1", "2"]
+    m1 = list(toks)
+    m1[0] = _mutate_token(m1[0], 1)
+
+    m2 = list(toks)
+    if len(m2) >= 2:
+        m2[-1] = _mutate_token(m2[-1], 1)
+    else:
+        m2[0] = _mutate_token(m2[0], -1)
+
+    m3 = list(toks)
+    m3[0] = _mutate_token(m3[0], 2)
+    return [" ".join(m1), " ".join(m2), " ".join(m3)]
+
+
+def _run_g8(
+    sample_pairs: list[tuple[str, str, str]],
+    job: dict,
+    custom_fn,
+    custom_err: str | None,
+) -> dict:
+    kind = job.get("checker", "tokens")
+    if kind == "custom" and custom_err:
+        return {
+            "id": "G8",
+            "name": "Checker strictness",
+            "passed": False,
+            "warning": False,
+            "detail": f"Custom checker error: {custom_err}",
+            "counterexample": {"error": custom_err},
+        }
+    if not sample_pairs:
+        return {
+            "id": "G8",
+            "name": "Checker strictness",
+            "passed": False,
+            "warning": False,
+            "detail": "No gen_small reference/brute output pairs available to test checker strictness.",
+            "counterexample": None,
+        }
+
+    garbage = "__FAIRGRADE_GARBAGE_OUTPUT_987654__"
+    failures: list[dict] = []
+    mutation_checks = 0
+    total_mutations_rejected = 0
+
+    for idx, (inp, ref_out, brute_out) in enumerate(sample_pairs, 1):
+        def _fail(reason: str, candidate: str) -> None:
+            failures.append({
+                "source": f"gen_small #{idx}",
+                "input": _preview(inp, 400),
+                "reference_output": _preview(ref_out, 300),
+                "brute_output": _preview(candidate, 300),
+                "error": reason,
+            })
+
+        if not harness.check_output(kind, inp, ref_out, ref_out, custom_fn):
+            _fail("Checker rejected the reference output.", ref_out)
+        if not harness.check_output(kind, inp, ref_out, brute_out, custom_fn):
+            _fail("Checker rejected the brute-force output.", brute_out)
+        if harness.check_output(kind, inp, ref_out, "", custom_fn):
+            _fail("Checker accepted empty output.", "")
+        if ref_out.split() != ["-1"] and harness.check_output(kind, inp, ref_out, "-1", custom_fn):
+            _fail("Checker accepted literal '-1' when reference output is not '-1'.", "-1")
+        if harness.check_output(kind, inp, ref_out, garbage, custom_fn):
+            _fail("Checker accepted garbage output.", garbage)
+
+        mutations = _make_mutations(ref_out)
+        rejected = 0
+        accepted_muts: list[str] = []
+        for mut in mutations:
+            mutation_checks += 1
+            if not harness.check_output(kind, inp, ref_out, mut, custom_fn):
+                rejected += 1
+                total_mutations_rejected += 1
+            else:
+                accepted_muts.append(mut)
+        if rejected < 2:
+            _fail(
+                f"Checker rejected only {rejected}/3 mutated copies of the reference output "
+                f"(accepted: {', '.join(accepted_muts)}).",
+                accepted_muts[0] if accepted_muts else "",
+            )
+
+    passed = len(failures) == 0
+    if passed:
+        detail = (
+            f"Checker ({kind}) accepted reference & brute force and rejected empty, '-1', garbage, "
+            f"and {total_mutations_rejected}/{mutation_checks} mutations across {len(sample_pairs)} gen_small input(s)."
+        )
+    else:
+        detail = (
+            f"Checker ({kind}) failed {len(failures)} strictness check(s) across "
+            f"{len(sample_pairs)} gen_small input(s)."
+        )
+    return {
+        "id": "G8",
+        "name": "Checker strictness",
+        "passed": passed,
+        "warning": False,
+        "detail": detail,
+        "counterexample": failures[0] if failures else None,
+        "checked": len(sample_pairs),
+        "failed_count": len(failures),
+        "mutations_rejected": total_mutations_rejected,
+        "mutations_total": mutation_checks,
+    }
+
+
 def main() -> None:
     job = json.loads(sys.stdin.read())
     runner = get_runner(job.get("language", "python"))
@@ -742,13 +885,14 @@ def main() -> None:
 
         small_inputs, gen_inputs, gen_errors = _generate_inputs(gen_small_fn, gen_fn, job)
         g2 = _run_g2(validate_fn, validate_err, small_inputs, gen_inputs, gen_errors, job)
-        g3 = _run_g3(ref_cmd, ref_err, brute_cmd, brute_err, small_inputs, gen_small_err, job, custom_fn)
+        g3, sample_pairs = _run_g3(ref_cmd, ref_err, brute_cmd, brute_err, small_inputs, gen_small_err, job, custom_fn)
         g4, computed_tests = _run_g4(ref_cmd, ref_err, job, custom_fn)
         g5, _ = _run_g5(runner, ref_cmd, ref_err, gen_fn, gen_err, tmp_root, job)
         g6 = _run_g6(runner, brute_path, brute_bdir, brute_err, ref_code, job.get("gen_source") or "", tmp_root, job)
+        g8 = _run_g8(sample_pairs, job, custom_fn, custom_err)
 
         report = {
-            "gates": {"G1": g1, "G2": g2, "G3": g3, "G4": g4, "G5": g5, "G6": g6},
+            "gates": {"G1": g1, "G2": g2, "G3": g3, "G4": g4, "G5": g5, "G6": g6, "G8": g8},
             "computed_tests": computed_tests,
         }
     finally:

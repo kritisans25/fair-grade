@@ -318,7 +318,7 @@ def _run_generate_job(
 
 
 def _run_verify_job(job_id: int, question_id: int) -> None:
-    _update_job(job_id, status="running", step="Running verification gates G1–G7…", progress=25)
+    _update_job(job_id, status="running", step="Running verification gates G1–G8…", progress=25)
     with Session(engine) as session:
         q = session.get(Question, question_id)
         if q is None:
@@ -827,7 +827,7 @@ def publish_question(
     if q.status != "verified":
         raise HTTPException(
             400,
-            "Only verified questions can be published. Pass gates G1–G5 and G7 first.",
+            "Only verified questions can be published. Pass gates G1–G5, G7, and G8 first.",
         )
     q.status = "published"
     q.updated_at = utcnow()

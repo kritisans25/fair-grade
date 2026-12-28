@@ -40,6 +40,13 @@ def _optional_float(name: str) -> float | None:
         return None
 
 
+def _int(name: str, default: int) -> int:
+    try:
+        return int(os.environ.get(name, default))
+    except ValueError:
+        return default
+
+
 def _bool(name: str, default: bool) -> bool:
     raw = os.environ.get(name)
     if raw is None:
@@ -80,6 +87,8 @@ class Settings:
     sandbox_timeout: float = field(default_factory=lambda: _float("SANDBOX_TIMEOUT", 60))
     # Default in sandbox.py: 180s in Docker, 300s in local mode.
     verify_timeout: float | None = field(default_factory=lambda: _optional_float("VERIFY_TIMEOUT"))
+    cross_check_count: int = field(default_factory=lambda: _int("CROSS_CHECK_COUNT", 300))
+    checker_strictness_count: int = field(default_factory=lambda: _int("CHECKER_STRICTNESS_COUNT", 20))
     # A repair counts as a "small slip" only if it changes at most this share of tokens.
     minor_repair_max_ratio: float = field(default_factory=lambda: _float("MINOR_REPAIR_MAX_RATIO", 0.12))
     weights: Weights = field(default_factory=lambda: Weights(
