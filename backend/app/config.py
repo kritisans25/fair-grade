@@ -81,6 +81,9 @@ class Settings:
     demo_email: str = field(default_factory=lambda: os.environ.get("DEMO_EMAIL", "demo@fairgrade.local"))
     demo_password: str = field(default_factory=lambda: os.environ.get("DEMO_PASSWORD", "demo-recruiter-pass"))
     demo_name: str = field(default_factory=lambda: os.environ.get("DEMO_NAME", "Demo Recruiter"))
+    # Background grading workers and expired-attempt sweep interval.
+    grading_workers: int = field(default_factory=lambda: max(1, _int("GRADING_WORKERS", 2)))
+    sweep_interval_seconds: float = field(default_factory=lambda: max(1.0, _float("SWEEP_INTERVAL_SECONDS", 30.0)))
     # auto: Docker if the image is present, else local subprocess. docker: require Docker. local: never Docker.
     sandbox: str = field(default_factory=lambda: os.environ.get("SANDBOX", "auto").lower())
     sandbox_image: str = field(default_factory=lambda: os.environ.get("SANDBOX_IMAGE", "python:3.12-slim"))

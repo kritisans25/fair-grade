@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import func
 from sqlmodel import Session, delete, select
 
+from .assessments import router as assessments_router
 from .auth import (
     clear_session_cookie,
     get_current_user,
@@ -49,6 +50,9 @@ from .schemas import (
     UserRead,
 )
 
+from .workers import start_background_workers, stop_background_workers
+
+
 VERIFICATION_SENSITIVE_FIELDS = frozenset({
     "reference_solution",
     "reference_language",
@@ -66,10 +70,17 @@ VERIFICATION_SENSITIVE_FIELDS = frozenset({
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    if "PYTEST_CURRENT_TEST" not in os.environ:
+    is_test = "PYTEST_CURRENT_TEST" in os.environ
+    if not is_test:
         require_session_secret()
     cleanup_leftover_containers()
-    yield
+    if not is_test:
+        start_background_workers()
+    try:
+        yield
+    finally:
+        if not is_test:
+            stop_background_workers()
 
 
 app = FastAPI(title="FairGrade", version="2.0.0", lifespan=lifespan)
@@ -80,6 +91,7 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=["*"],
 )
+app.include_router(assessments_router)
 
 
 # --- helpers ------------------------------------------------------------------

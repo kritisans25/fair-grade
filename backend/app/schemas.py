@@ -175,3 +175,256 @@ class QuestionDetail(QuestionSummary):
 
 class TryRequest(BaseModel):
     code: str = Field(max_length=20_000)
+
+
+# --- assessments & candidate testing -----------------------------------------
+
+IntegrityEventType = Literal["tab_hidden", "tab_visible", "window_blur", "paste"]
+
+
+class AssessmentQuestionIn(BaseModel):
+    question_id: int
+    order: int = 0
+    points_weight: float = Field(default=1.0, gt=0, le=1000)
+
+
+class AssessmentCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    instructions: str = ""
+    duration_minutes: int = Field(default=60, ge=1, le=24 * 60)
+    opens_at: datetime | None = None
+    closes_at: datetime | None = None
+    allowed_languages: list[str] = Field(default_factory=lambda: ["python"], min_length=1)
+    show_score_to_candidate: bool = False
+    questions: list[AssessmentQuestionIn] = Field(default_factory=list)
+
+
+class AssessmentUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    instructions: str | None = None
+    duration_minutes: int | None = Field(default=None, ge=1, le=24 * 60)
+    opens_at: datetime | None = None
+    closes_at: datetime | None = None
+    allowed_languages: list[str] | None = Field(default=None, min_length=1)
+    show_score_to_candidate: bool | None = None
+    questions: list[AssessmentQuestionIn] | None = None
+
+
+class AssessmentQuestionRead(BaseModel):
+    question_id: int
+    title: str
+    difficulty: str
+    status: str
+    order: int
+    points_weight: float
+
+
+class InviteCreateRequest(BaseModel):
+    emails: list[str] = Field(default_factory=list)
+    count: int = Field(default=0, ge=0, le=500)
+    label_prefix: str = Field(default="Candidate", max_length=120)
+
+
+class InviteRead(BaseModel):
+    id: int
+    email: str | None
+    label: str | None
+    token: str
+    used_at: datetime | None
+    attempt_status: str | None
+    candidate_name: str | None
+    created_at: datetime
+
+
+class SubmissionAdminRead(BaseModel):
+    id: int
+    question_id: int
+    question_title: str
+    language: str
+    source: str
+    created_at: datetime
+    job_id: int | None
+    job_state: str | None
+    job_attempts: int | None
+    job_error: str | None
+    score: float | None
+    max_score: float | None
+
+
+class AttemptSummaryRead(BaseModel):
+    id: int
+    invite_id: int
+    invite_email: str | None
+    invite_label: str | None
+    candidate_name: str
+    status: str
+    started_at: datetime
+    deadline: datetime
+    submitted_at: datetime | None
+    integrity_counts: dict[str, int]
+    submissions: list[SubmissionAdminRead]
+
+
+class AssessmentSummary(BaseModel):
+    id: int
+    title: str
+    duration_minutes: int
+    opens_at: datetime | None
+    closes_at: datetime | None
+    allowed_languages: list[str]
+    show_score_to_candidate: bool
+    question_count: int
+    invite_count: int
+    attempt_count: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class AssessmentDetail(AssessmentSummary):
+    instructions: str
+    questions: list[AssessmentQuestionRead]
+    invites: list[InviteRead]
+    attempts: list[AttemptSummaryRead]
+
+
+class GradeJobRead(BaseModel):
+    id: int
+    submission_id: int
+    state: str
+    attempts: int
+    error: str | None
+    updated_at: datetime
+
+
+# --- candidate-facing schemas (no hidden tests, no rubrics) ------------------
+
+class CandidateSampleTest(BaseModel):
+    input_text: str
+    expected_output: str
+
+
+class CandidateQuestionRead(BaseModel):
+    id: int
+    title: str
+    difficulty: str
+    statement: str
+    input_format: str
+    output_format: str
+    constraints: str
+    starter: str
+    order: int
+    points_weight: float
+    sample_tests: list[CandidateSampleTest]
+    status: Literal["not_started", "draft", "submitted"]
+    submitted_at: datetime | None = None
+
+
+class CandidateDraftRead(BaseModel):
+    question_id: int
+    language: str
+    code: str
+    updated_at: datetime
+
+
+class CandidateBreakdownPart(BaseModel):
+    score: float | None
+    max: float | None = None
+    detail: str
+
+
+class CandidateQuestionScore(BaseModel):
+    question_id: int
+    title: str
+    points_weight: float
+    job_state: str
+    score: float | None = None
+    max_score: float | None = None
+    verdict: str | None = None
+    breakdown: dict[str, CandidateBreakdownPart] | None = None
+
+
+class CandidateScoreSummary(BaseModel):
+    total_weighted: float
+    max_weighted: float
+    grading_complete: bool
+    questions: list[CandidateQuestionScore]
+
+
+class CandidateAttemptRead(BaseModel):
+    candidate_name: str
+    started_at: datetime
+    deadline: datetime
+    submitted_at: datetime | None
+    status: str
+
+
+class CandidateAssessmentState(BaseModel):
+    title: str
+    instructions: str
+    duration_minutes: int
+    opens_at: datetime | None
+    closes_at: datetime | None
+    allowed_languages: list[str]
+    show_score_to_candidate: bool
+    server_now: datetime
+    availability: Literal["open", "not_open_yet", "closed", "used"]
+    attempt: CandidateAttemptRead | None = None
+    questions: list[CandidateQuestionRead] = Field(default_factory=list)
+    drafts: list[CandidateDraftRead] = Field(default_factory=list)
+    score_summary: CandidateScoreSummary | None = None
+
+
+class StartAttemptRequest(BaseModel):
+    candidate_name: str = Field(min_length=1, max_length=200)
+
+
+class DraftSaveRequest(BaseModel):
+    language: str = Field(default="python", max_length=30)
+    code: str = Field(max_length=50_000)
+
+
+class DraftSaveResponse(BaseModel):
+    question_id: int
+    language: str
+    updated_at: datetime
+
+
+class RunSamplesRequest(BaseModel):
+    language: str = Field(default="python", max_length=30)
+    code: str = Field(max_length=50_000)
+
+
+class SampleRunResult(BaseModel):
+    tests: list[dict]
+    fatal: dict | None = None
+    sandbox: str
+    remaining_runs_in_window: int
+
+
+class SubmitResponse(BaseModel):
+    submission_id: int
+    question_id: int
+    created_at: datetime
+    job_state: str
+
+
+class FinishDraftItem(BaseModel):
+    question_id: int
+    language: str = Field(default="python", max_length=30)
+    code: str = Field(max_length=50_000)
+
+
+class FinishAttemptRequest(BaseModel):
+    drafts: list[FinishDraftItem] = Field(default_factory=list)
+
+
+class FinishAttemptResponse(BaseModel):
+    status: str
+    submitted_at: datetime
+    queued_submissions: int
+
+
+class IntegrityEventRequest(BaseModel):
+    event_type: IntegrityEventType
+    char_count: int | None = Field(default=None, ge=0, le=1_000_000)
+    client_timestamp: datetime | None = None

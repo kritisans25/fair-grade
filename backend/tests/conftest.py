@@ -25,7 +25,21 @@ sys.path.insert(0, str(BACKEND_DIR))
 
 from app.db import engine  # noqa: E402
 from app.grader.sandbox import cleanup_leftover_containers  # noqa: E402
-from app.models import Question, QuestionJob, TestCase, User  # noqa: E402
+from app.models import (  # noqa: E402
+    Assessment,
+    AssessmentQuestion,
+    Attempt,
+    Draft,
+    Grade,
+    GradeJob,
+    IntegrityEvent,
+    Invite,
+    Question,
+    QuestionJob,
+    Submission,
+    TestCase,
+    User,
+)
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -40,6 +54,15 @@ def migrated_db():
 @pytest.fixture()
 def db_session(migrated_db):
     with Session(engine) as session:
+        session.exec(delete(IntegrityEvent))
+        session.exec(delete(Grade))
+        session.exec(delete(GradeJob))
+        session.exec(delete(Submission))
+        session.exec(delete(Draft))
+        session.exec(delete(Attempt))
+        session.exec(delete(Invite))
+        session.exec(delete(AssessmentQuestion))
+        session.exec(delete(Assessment))
         session.exec(delete(QuestionJob))
         session.exec(delete(TestCase))
         session.exec(delete(Question))

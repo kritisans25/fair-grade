@@ -1,10 +1,18 @@
 import type {
+  AssessmentDetail,
+  AssessmentSummary,
+  AssessmentWritePayload,
+  CandidateAssessmentState,
+  GradeJobRead,
   GradeResult,
   Health,
+  IntegrityEventType,
+  InviteRead,
   QuestionDetail,
   QuestionJob,
   QuestionSummary,
   QuestionUpdatePayload,
+  SampleRunResult,
   SampleTestInput,
   TestCase,
   User,
@@ -116,3 +124,111 @@ export const updateTestCase = (
 
 export const deleteTestCase = (questionId: number | string, testId: number) =>
   call<void>(`/api/questions/${questionId}/tests/${testId}`, { method: 'DELETE' })
+
+/* ---------- assessments (recruiter) ---------- */
+
+export const getAssessments = () => call<AssessmentSummary[]>('/api/assessments')
+
+export const getAssessment = (id: number | string) =>
+  call<AssessmentDetail>(`/api/assessments/${id}`)
+
+export const createAssessment = (payload: AssessmentWritePayload) =>
+  call<AssessmentDetail>('/api/assessments', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+
+export const updateAssessment = (id: number | string, payload: Partial<AssessmentWritePayload>) =>
+  call<AssessmentDetail>(`/api/assessments/${id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+
+export const closeAssessment = (id: number | string) =>
+  call<AssessmentDetail>(`/api/assessments/${id}/close`, { method: 'POST' })
+
+export const createInvites = (
+  id: number | string,
+  payload: { emails: string[]; count: number; label_prefix: string },
+) =>
+  call<InviteRead[]>(`/api/assessments/${id}/invites`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+
+export const retryGradeJob = (jobId: number) =>
+  call<GradeJobRead>(`/api/grade-jobs/${jobId}/retry`, { method: 'POST' })
+
+/* ---------- candidate test flow (no auth) ---------- */
+
+export const getCandidateView = (token: string) =>
+  call<CandidateAssessmentState>(`/api/t/${encodeURIComponent(token)}`)
+
+export const startAttempt = (token: string, candidate_name: string) =>
+  call<CandidateAssessmentState>(`/api/t/${encodeURIComponent(token)}/start`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ candidate_name }),
+  })
+
+export const saveDraft = (token: string, questionId: number, language: string, code: string) =>
+  call<{ question_id: number; language: string; updated_at: string }>(
+    `/api/t/${encodeURIComponent(token)}/drafts/${questionId}`,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ language, code }),
+    },
+  )
+
+export const runSamples = (token: string, questionId: number, language: string, code: string) =>
+  call<SampleRunResult>(
+    `/api/t/${encodeURIComponent(token)}/questions/${questionId}/run-samples`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ language, code }),
+    },
+  )
+
+export const submitQuestion = (token: string, questionId: number, language: string, code: string) =>
+  call<{ submission_id: number; question_id: number; created_at: string; job_state: string }>(
+    `/api/t/${encodeURIComponent(token)}/questions/${questionId}/submit`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ language, code }),
+    },
+  )
+
+export const finishAttempt = (
+  token: string,
+  drafts: { question_id: number; language: string; code: string }[],
+) =>
+  call<{ status: string; submitted_at: string; queued_submissions: number }>(
+    `/api/t/${encodeURIComponent(token)}/finish`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ drafts }),
+    },
+  )
+
+export const logIntegrityEvent = (
+  token: string,
+  event_type: IntegrityEventType,
+  char_count?: number,
+) =>
+  fetch(`/api/t/${encodeURIComponent(token)}/integrity`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    keepalive: true,
+    body: JSON.stringify({
+      event_type,
+      char_count: char_count ?? null,
+      client_timestamp: new Date().toISOString(),
+    }),
+  }).catch(() => {})

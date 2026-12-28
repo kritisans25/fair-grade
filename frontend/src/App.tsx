@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link, Navigate, Route, Routes, useNavigate } from 'react-router-dom'
+import { Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import * as api from './api'
+import AssessmentEdit from './pages/AssessmentEdit'
+import Assessments from './pages/Assessments'
+import CandidateTest from './pages/CandidateTest'
 import Login from './pages/Login'
 import QuestionNew from './pages/QuestionNew'
 import QuestionReview from './pages/QuestionReview'
@@ -10,6 +13,21 @@ import Signup from './pages/Signup'
 import type { Health, User } from './types'
 
 export default function App() {
+  const location = useLocation()
+  const isCandidateRoute = location.pathname.startsWith('/t/')
+
+  if (isCandidateRoute) {
+    return (
+      <Routes>
+        <Route path="/t/:token" element={<CandidateTest />} />
+      </Routes>
+    )
+  }
+
+  return <RecruiterShell />
+}
+
+function RecruiterShell() {
   const navigate = useNavigate()
   const [user, setUser] = useState<User | null>(null)
   const [authReady, setAuthReady] = useState(false)
@@ -55,6 +73,7 @@ export default function App() {
           {authReady && user && (
             <>
               <Link to="/questions" className="nav-chip">My questions</Link>
+              <Link to="/assessments" className="nav-chip">Assessments</Link>
               <span className="user-chip">{user.name}</span>
               <button type="button" className="nav-chip" onClick={handleLogout}>Log out</button>
             </>
@@ -107,6 +126,30 @@ export default function App() {
             element={
               user
                 ? <QuestionTry onUnauthorized={handleUnauthorized} />
+                : <Navigate to="/login" replace />
+            }
+          />
+          <Route
+            path="/assessments"
+            element={
+              user
+                ? <Assessments onUnauthorized={handleUnauthorized} />
+                : <Navigate to="/login" replace />
+            }
+          />
+          <Route
+            path="/assessments/new"
+            element={
+              user
+                ? <AssessmentEdit onUnauthorized={handleUnauthorized} />
+                : <Navigate to="/login" replace />
+            }
+          />
+          <Route
+            path="/assessments/:id"
+            element={
+              user
+                ? <AssessmentEdit onUnauthorized={handleUnauthorized} />
                 : <Navigate to="/login" replace />
             }
           />

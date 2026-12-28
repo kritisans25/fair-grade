@@ -251,3 +251,187 @@ export interface Health {
   llm: boolean
   model: string
 }
+
+/* ---------- assessments & candidate testing ---------- */
+
+export interface AssessmentQuestionIn {
+  question_id: number
+  order: number
+  points_weight: number
+}
+
+export interface AssessmentQuestionRead {
+  question_id: number
+  title: string
+  difficulty: string
+  status: string
+  order: number
+  points_weight: number
+}
+
+export interface InviteRead {
+  id: number
+  email: string | null
+  label: string | null
+  token: string
+  used_at: string | null
+  attempt_status: string | null
+  candidate_name: string | null
+  created_at: string
+}
+
+export interface SubmissionAdminRead {
+  id: number
+  question_id: number
+  question_title: string
+  language: string
+  source: string
+  created_at: string
+  job_id: number | null
+  job_state: string | null
+  job_attempts: number | null
+  job_error: string | null
+  score: number | null
+  max_score: number | null
+}
+
+export interface AttemptSummaryRead {
+  id: number
+  invite_id: number
+  invite_email: string | null
+  invite_label: string | null
+  candidate_name: string
+  status: 'in_progress' | 'submitted' | 'expired' | string
+  started_at: string
+  deadline: string
+  submitted_at: string | null
+  integrity_counts: Record<string, number>
+  submissions: SubmissionAdminRead[]
+}
+
+export interface AssessmentSummary {
+  id: number
+  title: string
+  duration_minutes: number
+  opens_at: string | null
+  closes_at: string | null
+  allowed_languages: string[]
+  show_score_to_candidate: boolean
+  question_count: number
+  invite_count: number
+  attempt_count: number
+  created_at: string
+  updated_at: string
+}
+
+export interface AssessmentDetail extends AssessmentSummary {
+  instructions: string
+  questions: AssessmentQuestionRead[]
+  invites: InviteRead[]
+  attempts: AttemptSummaryRead[]
+}
+
+export interface AssessmentWritePayload {
+  title: string
+  instructions: string
+  duration_minutes: number
+  opens_at: string | null
+  closes_at: string | null
+  allowed_languages: string[]
+  show_score_to_candidate: boolean
+  questions: AssessmentQuestionIn[]
+}
+
+export interface GradeJobRead {
+  id: number
+  submission_id: number
+  state: string
+  attempts: number
+  error: string | null
+  updated_at: string
+}
+
+export interface CandidateSampleTest {
+  input_text: string
+  expected_output: string
+}
+
+export interface CandidateQuestion {
+  id: number
+  title: string
+  difficulty: string
+  statement: string
+  input_format: string
+  output_format: string
+  constraints: string
+  starter: string
+  order: number
+  points_weight: number
+  sample_tests: CandidateSampleTest[]
+  status: 'not_started' | 'draft' | 'submitted'
+  submitted_at: string | null
+}
+
+export interface CandidateDraft {
+  question_id: number
+  language: string
+  code: string
+  updated_at: string
+}
+
+export interface CandidateBreakdownPart {
+  score: number | null
+  max: number | null
+  detail: string
+}
+
+export interface CandidateQuestionScore {
+  question_id: number
+  title: string
+  points_weight: number
+  job_state: string
+  score: number | null
+  max_score: number | null
+  verdict: string | null
+  breakdown: Record<string, CandidateBreakdownPart> | null
+}
+
+export interface CandidateScoreSummary {
+  total_weighted: number
+  max_weighted: number
+  grading_complete: boolean
+  questions: CandidateQuestionScore[]
+}
+
+export interface CandidateAttempt {
+  candidate_name: string
+  started_at: string
+  deadline: string
+  submitted_at: string | null
+  status: 'in_progress' | 'submitted' | 'expired' | string
+}
+
+export interface CandidateAssessmentState {
+  title: string
+  instructions: string
+  duration_minutes: number
+  opens_at: string | null
+  closes_at: string | null
+  allowed_languages: string[]
+  show_score_to_candidate: boolean
+  server_now: string
+  availability: 'open' | 'not_open_yet' | 'closed' | 'used'
+  attempt: CandidateAttempt | null
+  questions: CandidateQuestion[]
+  drafts: CandidateDraft[]
+  score_summary: CandidateScoreSummary | null
+}
+
+export interface SampleRunResult {
+  tests: TestResult[]
+  fatal: { kind: string; error: string } | null
+  sandbox: string
+  remaining_runs_in_window: number
+}
+
+export type IntegrityEventType = 'tab_hidden' | 'tab_visible' | 'window_blur' | 'paste'

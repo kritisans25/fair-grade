@@ -12,13 +12,15 @@ from .config import settings
 def build_engine(database_url: str | None = None):
     url = database_url or settings.database_url
     is_sqlite = url.startswith("sqlite")
-    connect_args = {"check_same_thread": False} if is_sqlite else {}
+    connect_args = {"check_same_thread": False, "timeout": 5.0} if is_sqlite else {}
     eng = create_engine(url, connect_args=connect_args)
     if is_sqlite:
         @event.listens_for(eng, "connect")
         def _set_sqlite_pragma(dbapi_connection, _connection_record):
             cursor = dbapi_connection.cursor()
             cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.execute("PRAGMA journal_mode=WAL")
+            cursor.execute("PRAGMA busy_timeout=5000")
             cursor.close()
     return eng
 
