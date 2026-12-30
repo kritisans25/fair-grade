@@ -498,11 +498,16 @@ def test_grade_queue_with_fake_model_and_show_score_breakdown(db_session):
     assert after.status_code == 200
     summary = after.json()["score_summary"]
     assert summary is not None and summary["grading_complete"] is True
-    assert summary["questions"][0]["score"] == grade_row.score
+    assert summary["total_marks"] == 100.0
+    assert summary["questions"][0]["max_marks"] == 66.67
+    assert summary["questions"][0]["score"] == round((grade_row.score / 10.0) * 66.67, 2)
     assert summary["questions"][0]["breakdown"] is not None
-    # Hidden tests and rubric criteria text still never leak
-    assert "777" not in after.text and "1554" not in after.text
+    # Hidden tests and rubric criteria text still never leak (inspect question payloads, not timestamps)
+    for q_payload in after.json()["questions"]:
+        q_dump = str(q_payload["sample_tests"])
+        assert "777" not in q_dump and "1554" not in q_dump
     assert "SECRET_RUBRIC_TEXT" not in after.text
+    assert "1554" not in str(after.json()["score_summary"])
 
 
 def test_missing_llm_key_does_not_retry(db_session):

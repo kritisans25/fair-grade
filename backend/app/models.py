@@ -123,6 +123,8 @@ class Assessment(SQLModel, table=True):
         sa_column=Column(JSON, nullable=False),
     )
     show_score_to_candidate: bool = Field(default=False)
+    total_marks: float = Field(default=100.0)
+    similarity_threshold: float = Field(default=0.85)
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
 
@@ -234,16 +236,59 @@ class GradeJob(SQLModel, table=True):
 
 
 class Grade(SQLModel, table=True):
-    """Persisted grading output and score for one submission."""
+    """Persisted grading output and score for one submission (newest row is current)."""
 
     id: int | None = Field(default=None, primary_key=True)
     submission_id: int = Field(
         sa_column=Column(
-            Integer, ForeignKey("submission.id", ondelete="CASCADE"), unique=True, index=True, nullable=False
+            Integer, ForeignKey("submission.id", ondelete="CASCADE"), index=True, nullable=False
         )
     )
     result_json: dict = Field(default_factory=dict, sa_column=Column(JSON, nullable=False))
     score: float = Field(default=0.0)
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class DraftRevision(SQLModel, table=True):
+    """Historical snapshot saved whenever a candidate's draft code actually changes."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    attempt_id: int = Field(
+        sa_column=Column(Integer, ForeignKey("attempt.id", ondelete="CASCADE"), index=True, nullable=False)
+    )
+    question_id: int = Field(
+        sa_column=Column(Integer, ForeignKey("question.id"), index=True, nullable=False)
+    )
+    language: str = Field(default="python", max_length=30)
+    code: str = ""
+    saved_at: datetime = Field(default_factory=utcnow)
+
+
+class AuditLog(SQLModel, table=True):
+    """Immutable audit trail for manual score overrides, override removals, and regrades."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    assessment_id: int = Field(
+        sa_column=Column(Integer, ForeignKey("assessment.id", ondelete="CASCADE"), index=True, nullable=False)
+    )
+    attempt_id: int | None = Field(
+        default=None,
+        sa_column=Column(Integer, ForeignKey("attempt.id", ondelete="CASCADE"), index=True, nullable=True),
+    )
+    submission_id: int | None = Field(
+        default=None,
+        sa_column=Column(Integer, ForeignKey("submission.id", ondelete="CASCADE"), index=True, nullable=True),
+    )
+    question_id: int | None = Field(
+        default=None,
+        sa_column=Column(Integer, ForeignKey("question.id"), index=True, nullable=True),
+    )
+    actor_id: int = Field(foreign_key="user.id", index=True, nullable=False)
+    action: str = Field(max_length=30)  # override | override_removed | regrade
+    original_score: float | None = Field(default=None)
+    new_score: float | None = Field(default=None)
+    max_score: float | None = Field(default=None)
+    reason: str = ""
     created_at: datetime = Field(default_factory=utcnow)
 
 

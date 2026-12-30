@@ -8,6 +8,12 @@ import type {
   SampleRunResult,
 } from '../types'
 
+function fmtMark(val: number | null | undefined): string {
+  if (val == null) return '—'
+  const r = Math.round(val * 100) / 100
+  return Number.isInteger(r) ? String(r) : String(r)
+}
+
 function formatCountdown(msRemaining: number): string {
   const totalSec = Math.max(0, Math.floor(msRemaining / 1000))
   const h = Math.floor(totalSec / 3600)
@@ -396,7 +402,7 @@ function CandidateTestInner({ token }: { token: string }) {
               <div className="review-section">
                 <h2>
                   {ss.grading_complete
-                    ? `Final score: ${ss.total_weighted} / ${ss.max_weighted}`
+                    ? `Final score: ${fmtMark(ss.total_score)} / ${fmtMark(ss.total_marks)}`
                     : 'Grading in progress…'}
                 </h2>
                 <ul className="q-list">
@@ -406,8 +412,8 @@ function CandidateTestInner({ token }: { token: string }) {
                         <strong>{qs.title}</strong>
                         <span>
                           {qs.score != null
-                            ? `${qs.score} / ${qs.max_score ?? 10} (weight ${qs.points_weight})`
-                            : qs.job_state}
+                            ? `${fmtMark(qs.score)} / ${fmtMark(qs.max_marks)}${qs.overridden ? ' (adjusted)' : ''}`
+                            : `${qs.job_state} (/${fmtMark(qs.max_marks)})`}
                         </span>
                       </div>
                       {qs.verdict && <p className="meta">{qs.verdict}</p>}

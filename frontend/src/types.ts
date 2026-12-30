@@ -317,6 +317,8 @@ export interface AssessmentSummary {
   closes_at: string | null
   allowed_languages: string[]
   show_score_to_candidate: boolean
+  total_marks: number
+  similarity_threshold: number
   question_count: number
   invite_count: number
   attempt_count: number
@@ -339,6 +341,8 @@ export interface AssessmentWritePayload {
   closes_at: string | null
   allowed_languages: string[]
   show_score_to_candidate: boolean
+  total_marks: number
+  similarity_threshold: number
   questions: AssessmentQuestionIn[]
 }
 
@@ -389,14 +393,18 @@ export interface CandidateQuestionScore {
   question_id: number
   title: string
   points_weight: number
+  max_marks: number
   job_state: string
   score: number | null
   max_score: number | null
+  overridden: boolean
   verdict: string | null
   breakdown: Record<string, CandidateBreakdownPart> | null
 }
 
 export interface CandidateScoreSummary {
+  total_score: number
+  total_marks: number
   total_weighted: number
   max_weighted: number
   grading_complete: boolean
@@ -435,3 +443,173 @@ export interface SampleRunResult {
 }
 
 export type IntegrityEventType = 'tab_hidden' | 'tab_visible' | 'window_blur' | 'paste'
+
+/* ---------- results dashboard, overrides, audit trail, similarity ---------- */
+
+export interface ResultsQuestionMeta {
+  question_id: number
+  title: string
+  difficulty: string
+  order: number
+  points_weight: number
+  max_marks: number
+}
+
+export interface HistogramBin {
+  label: string
+  min_score: number
+  max_score: number
+  count: number
+}
+
+export interface ResultsQuestionScore {
+  question_id: number
+  title: string
+  submission_id: number | null
+  job_id: number | null
+  job_state: string
+  job_attempts: number | null
+  job_error: string | null
+  score: number | null
+  auto_score: number | null
+  max_marks: number
+  overridden: boolean
+  override_reason: string | null
+  override_by: string | null
+  override_at: string | null
+  grade_count: number
+}
+
+export interface ResultsAttemptRow {
+  attempt_id: number
+  candidate_name: string
+  invite_email: string | null
+  invite_label: string | null
+  status: string
+  started_at: string
+  deadline: string
+  submitted_at: string | null
+  time_used_seconds: number | null
+  total_score: number | null
+  total_marks: number
+  grading_complete: boolean
+  question_scores: ResultsQuestionScore[]
+  integrity_event_count: number
+  integrity_counts: Record<string, number>
+  similar_flag: boolean
+  max_similarity: number | null
+  similar_count: number
+}
+
+export interface SimilarityPair {
+  question_id: number
+  question_title: string
+  similarity: number
+  threshold: number
+  label: string
+  submission_a_id: number
+  attempt_a_id: number
+  candidate_a_name: string
+  code_a: string
+  sanitized_a: string
+  submission_b_id: number
+  attempt_b_id: number
+  candidate_b_name: string
+  code_b: string
+  sanitized_b: string
+}
+
+export interface AssessmentResultsResponse {
+  assessment_id: number
+  title: string
+  total_marks: number
+  similarity_threshold: number
+  questions: ResultsQuestionMeta[]
+  histogram: HistogramBin[]
+  rows: ResultsAttemptRow[]
+  flagged_pair_count: number
+}
+
+export interface AuditLogEntry {
+  id: number
+  action: 'override' | 'override_removed' | 'regrade' | string
+  actor_name: string
+  actor_email: string
+  original_score: number | null
+  new_score: number | null
+  max_score: number | null
+  reason: string
+  created_at: string
+}
+
+export interface GradeHistoryItem {
+  id: number
+  score: number
+  max_score: number
+  marks: number
+  max_marks: number
+  is_current: boolean
+  created_at: string
+  result_json: GradeResult
+}
+
+export interface DraftRevisionItem {
+  id: number
+  language: string
+  code: string
+  saved_at: string
+}
+
+export interface AttemptQuestionDetail {
+  question_id: number
+  title: string
+  difficulty: string
+  order: number
+  points_weight: number
+  max_marks: number
+  submission_id: number | null
+  language: string | null
+  source: string | null
+  submitted_code: string | null
+  submitted_at: string | null
+  job_id: number | null
+  job_state: string
+  job_attempts: number | null
+  job_error: string | null
+  effective_score: number | null
+  latest_auto_score: number | null
+  overridden: boolean
+  active_override: AuditLogEntry | null
+  grade_history: GradeHistoryItem[]
+  audit_history: AuditLogEntry[]
+  drafts_timeline: DraftRevisionItem[]
+  similar_pairs: SimilarityPair[]
+}
+
+export interface IntegrityEventDetail {
+  id: number
+  event_type: string
+  char_count: number | null
+  occurred_at: string
+  client_timestamp: string | null
+}
+
+export interface AttemptDetailResponse {
+  assessment_id: number
+  assessment_title: string
+  total_marks: number
+  similarity_threshold: number
+  attempt_id: number
+  candidate_name: string
+  invite_email: string | null
+  invite_label: string | null
+  status: string
+  started_at: string
+  deadline: string
+  submitted_at: string | null
+  time_used_seconds: number | null
+  total_score: number | null
+  grading_complete: boolean
+  questions: AttemptQuestionDetail[]
+  integrity_events: IntegrityEventDetail[]
+}

@@ -196,6 +196,8 @@ class AssessmentCreate(BaseModel):
     closes_at: datetime | None = None
     allowed_languages: list[str] = Field(default_factory=lambda: ["python"], min_length=1)
     show_score_to_candidate: bool = False
+    total_marks: float = Field(default=100.0, gt=0, le=10_000)
+    similarity_threshold: float = Field(default=0.85, gt=0, le=1.0)
     questions: list[AssessmentQuestionIn] = Field(default_factory=list)
 
 
@@ -207,6 +209,8 @@ class AssessmentUpdate(BaseModel):
     closes_at: datetime | None = None
     allowed_languages: list[str] | None = Field(default=None, min_length=1)
     show_score_to_candidate: bool | None = None
+    total_marks: float | None = Field(default=None, gt=0, le=10_000)
+    similarity_threshold: float | None = Field(default=None, gt=0, le=1.0)
     questions: list[AssessmentQuestionIn] | None = None
 
 
@@ -273,6 +277,8 @@ class AssessmentSummary(BaseModel):
     closes_at: datetime | None
     allowed_languages: list[str]
     show_score_to_candidate: bool
+    total_marks: float
+    similarity_threshold: float
     question_count: int
     invite_count: int
     attempt_count: int
@@ -336,14 +342,18 @@ class CandidateQuestionScore(BaseModel):
     question_id: int
     title: str
     points_weight: float
+    max_marks: float
     job_state: str
     score: float | None = None
     max_score: float | None = None
+    overridden: bool = False
     verdict: str | None = None
     breakdown: dict[str, CandidateBreakdownPart] | None = None
 
 
 class CandidateScoreSummary(BaseModel):
+    total_score: float
+    total_marks: float
     total_weighted: float
     max_weighted: float
     grading_complete: bool
@@ -428,3 +438,182 @@ class IntegrityEventRequest(BaseModel):
     event_type: IntegrityEventType
     char_count: int | None = Field(default=None, ge=0, le=1_000_000)
     client_timestamp: datetime | None = None
+
+
+# --- results dashboard, overrides, audit log, similarity ---------------------
+
+class ResultsQuestionMeta(BaseModel):
+    question_id: int
+    title: str
+    difficulty: str
+    order: int
+    points_weight: float
+    max_marks: float
+
+
+class HistogramBin(BaseModel):
+    label: str
+    min_score: float
+    max_score: float
+    count: int
+
+
+class ResultsQuestionScore(BaseModel):
+    question_id: int
+    title: str
+    submission_id: int | None = None
+    job_id: int | None = None
+    job_state: str
+    job_attempts: int | None = None
+    job_error: str | None = None
+    score: float | None = None
+    auto_score: float | None = None
+    max_marks: float
+    overridden: bool = False
+    override_reason: str | None = None
+    override_by: str | None = None
+    override_at: datetime | None = None
+    grade_count: int = 0
+
+
+class ResultsAttemptRow(BaseModel):
+    attempt_id: int
+    candidate_name: str
+    invite_email: str | None = None
+    invite_label: str | None = None
+    status: str
+    started_at: datetime
+    deadline: datetime
+    submitted_at: datetime | None = None
+    time_used_seconds: int | None = None
+    total_score: float | None = None
+    total_marks: float
+    grading_complete: bool
+    question_scores: list[ResultsQuestionScore]
+    integrity_event_count: int
+    integrity_counts: dict[str, int]
+    similar_flag: bool
+    max_similarity: float | None = None
+    similar_count: int
+
+
+class SimilarityPairRead(BaseModel):
+    question_id: int
+    question_title: str
+    similarity: float
+    threshold: float
+    label: str
+    submission_a_id: int
+    attempt_a_id: int
+    candidate_a_name: str
+    code_a: str
+    sanitized_a: str
+    submission_b_id: int
+    attempt_b_id: int
+    candidate_b_name: str
+    code_b: str
+    sanitized_b: str
+
+
+class AssessmentResultsResponse(BaseModel):
+    assessment_id: int
+    title: str
+    total_marks: float
+    similarity_threshold: float
+    questions: list[ResultsQuestionMeta]
+    histogram: list[HistogramBin]
+    rows: list[ResultsAttemptRow]
+    flagged_pair_count: int
+
+
+class AuditLogRead(BaseModel):
+    id: int
+    action: str
+    actor_name: str
+    actor_email: str
+    original_score: float | None = None
+    new_score: float | None = None
+    max_score: float | None = None
+    reason: str
+    created_at: datetime
+
+
+class GradeHistoryRead(BaseModel):
+    id: int
+    score: float
+    max_score: float
+    marks: float
+    max_marks: float
+    is_current: bool
+    created_at: datetime
+    result_json: dict
+
+
+class DraftRevisionRead(BaseModel):
+    id: int
+    language: str
+    code: str
+    saved_at: datetime
+
+
+class AttemptQuestionDetailRead(BaseModel):
+    question_id: int
+    title: str
+    difficulty: str
+    order: int
+    points_weight: float
+    max_marks: float
+    submission_id: int | None = None
+    language: str | None = None
+    source: str | None = None
+    submitted_code: str | None = None
+    submitted_at: datetime | None = None
+    job_id: int | None = None
+    job_state: str
+    job_attempts: int | None = None
+    job_error: str | None = None
+    effective_score: float | None = None
+    latest_auto_score: float | None = None
+    overridden: bool = False
+    active_override: AuditLogRead | None = None
+    grade_history: list[GradeHistoryRead] = Field(default_factory=list)
+    audit_history: list[AuditLogRead] = Field(default_factory=list)
+    drafts_timeline: list[DraftRevisionRead] = Field(default_factory=list)
+    similar_pairs: list[SimilarityPairRead] = Field(default_factory=list)
+
+
+class IntegrityEventDetailRead(BaseModel):
+    id: int
+    event_type: str
+    char_count: int | None = None
+    occurred_at: datetime
+    client_timestamp: datetime | None = None
+
+
+class AttemptDetailResponse(BaseModel):
+    assessment_id: int
+    assessment_title: str
+    total_marks: float
+    similarity_threshold: float
+    attempt_id: int
+    candidate_name: str
+    invite_email: str | None = None
+    invite_label: str | None = None
+    status: str
+    started_at: datetime
+    deadline: datetime
+    submitted_at: datetime | None = None
+    time_used_seconds: int | None = None
+    total_score: float | None = None
+    grading_complete: bool
+    questions: list[AttemptQuestionDetailRead]
+    integrity_events: list[IntegrityEventDetailRead]
+
+
+class OverrideRequest(BaseModel):
+    new_score: float = Field(ge=0)
+    reason: str = Field(max_length=2000)
+
+
+class RegradeRequest(BaseModel):
+    reason: str = Field(default="Manual regrade requested", max_length=2000)

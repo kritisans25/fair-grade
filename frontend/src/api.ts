@@ -1,7 +1,10 @@
 import type {
   AssessmentDetail,
+  AssessmentResultsResponse,
   AssessmentSummary,
   AssessmentWritePayload,
+  AttemptDetailResponse,
+  AuditLogEntry,
   CandidateAssessmentState,
   GradeJobRead,
   GradeResult,
@@ -14,6 +17,7 @@ import type {
   QuestionUpdatePayload,
   SampleRunResult,
   SampleTestInput,
+  SimilarityPair,
   TestCase,
   User,
 } from './types'
@@ -161,6 +165,48 @@ export const createInvites = (
 
 export const retryGradeJob = (jobId: number) =>
   call<GradeJobRead>(`/api/grade-jobs/${jobId}/retry`, { method: 'POST' })
+
+/* ---------- results dashboard, overrides, regrade, similarity ---------- */
+
+export const getAssessmentResults = (
+  id: number | string,
+  params?: { status?: string; q?: string; sort?: string },
+) => {
+  const sp = new URLSearchParams()
+  if (params?.status && params.status !== 'all') sp.set('status', params.status)
+  if (params?.q?.trim()) sp.set('q', params.q.trim())
+  if (params?.sort) sp.set('sort', params.sort)
+  const qs = sp.toString()
+  return call<AssessmentResultsResponse>(`/api/assessments/${id}/results${qs ? `?${qs}` : ''}`)
+}
+
+export const getAssessmentSimilarity = (id: number | string) =>
+  call<SimilarityPair[]>(`/api/assessments/${id}/similarity`)
+
+export const getAttemptDetail = (assessmentId: number | string, attemptId: number | string) =>
+  call<AttemptDetailResponse>(`/api/assessments/${assessmentId}/attempts/${attemptId}`)
+
+export const regradeSubmission = (submissionId: number, reason = 'Manual regrade requested') =>
+  call<GradeJobRead>(`/api/submissions/${submissionId}/regrade`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason }),
+  })
+
+export const overrideSubmission = (submissionId: number, new_score: number, reason: string) =>
+  call<AuditLogEntry>(`/api/submissions/${submissionId}/override`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ new_score, reason }),
+  })
+
+export const removeOverride = (submissionId: number, reason: string) =>
+  call<AuditLogEntry>(
+    `/api/submissions/${submissionId}/override?reason=${encodeURIComponent(reason)}`,
+    { method: 'DELETE' },
+  )
+
+export const assessmentCsvUrl = (id: number | string) => `/api/assessments/${id}/results.csv`
 
 /* ---------- candidate test flow (no auth) ---------- */
 

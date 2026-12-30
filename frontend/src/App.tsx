@@ -2,7 +2,9 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import * as api from './api'
 import AssessmentEdit from './pages/AssessmentEdit'
+import AssessmentResults from './pages/AssessmentResults'
 import Assessments from './pages/Assessments'
+import AttemptDetail from './pages/AttemptDetail'
 import CandidateTest from './pages/CandidateTest'
 import Login from './pages/Login'
 import QuestionNew from './pages/QuestionNew'
@@ -150,6 +152,22 @@ function RecruiterShell() {
             element={
               user
                 ? <AssessmentEdit onUnauthorized={handleUnauthorized} />
+                : <Navigate to="/login" replace />
+            }
+          />
+          <Route
+            path="/assessments/:id/results"
+            element={
+              user
+                ? <AssessmentResults onUnauthorized={handleUnauthorized} />
+                : <Navigate to="/login" replace />
+            }
+          />
+          <Route
+            path="/assessments/:id/attempts/:attemptId"
+            element={
+              user
+                ? <AttemptDetail onUnauthorized={handleUnauthorized} />
                 : <Navigate to="/login" replace />
             }
           />

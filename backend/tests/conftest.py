@@ -29,7 +29,9 @@ from app.models import (  # noqa: E402
     Assessment,
     AssessmentQuestion,
     Attempt,
+    AuditLog,
     Draft,
+    DraftRevision,
     Grade,
     GradeJob,
     IntegrityEvent,
@@ -54,6 +56,8 @@ def migrated_db():
 @pytest.fixture()
 def db_session(migrated_db):
     with Session(engine) as session:
+        session.exec(delete(AuditLog))
+        session.exec(delete(DraftRevision))
         session.exec(delete(IntegrityEvent))
         session.exec(delete(Grade))
         session.exec(delete(GradeJob))

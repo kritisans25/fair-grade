@@ -51,6 +51,8 @@ function AssessmentEditInner({
   const [closesAt, setClosesAt] = useState('')
   const [allowedLanguages, setAllowedLanguages] = useState<string[]>(['python'])
   const [showScore, setShowScore] = useState(false)
+  const [totalMarks, setTotalMarks] = useState(100)
+  const [similarityThreshold, setSimilarityThreshold] = useState(0.85)
   const [selectedQuestions, setSelectedQuestions] = useState<AssessmentQuestionIn[]>([])
 
   const [emailsText, setEmailsText] = useState('')
@@ -69,6 +71,8 @@ function AssessmentEditInner({
     setClosesAt(toLocalInput(d.closes_at))
     setAllowedLanguages(d.allowed_languages.length ? d.allowed_languages : ['python'])
     setShowScore(d.show_score_to_candidate)
+    setTotalMarks(d.total_marks ?? 100)
+    setSimilarityThreshold(d.similarity_threshold ?? 0.85)
     setSelectedQuestions(
       d.questions.map((q) => ({
         question_id: q.question_id,
@@ -177,6 +181,8 @@ function AssessmentEditInner({
       closes_at: fromLocalInput(closesAt),
       allowed_languages: allowedLanguages,
       show_score_to_candidate: showScore,
+      total_marks: Math.max(1, Number(totalMarks) || 100),
+      similarity_threshold: Math.min(1, Math.max(0.05, Number(similarityThreshold) || 0.85)),
       questions: selectedQuestions.map((q, idx) => ({
         question_id: q.question_id,
         order: idx,
@@ -308,6 +314,9 @@ function AssessmentEditInner({
               <span className={`badge ${isClosed ? 'status-draft' : 'status-published'}`}>
                 {isClosed ? 'closed' : 'open'}
               </span>
+              <Link to={`/assessments/${detail.id}/results`} className="chip">
+                View results →
+              </Link>
               {!isClosed && (
                 <button type="button" className="chip" onClick={handleCloseEarly}>
                   Close early
@@ -375,6 +384,44 @@ function AssessmentEditInner({
             </label>
           </div>
 
+          <div className="field-row">
+            <label>
+              Total marks
+              <input
+                type="number"
+                min={1}
+                max={10000}
+                step={1}
+                value={totalMarks}
+                onChange={(e) => setTotalMarks(Number(e.target.value))}
+              />
+            </label>
+            <label>
+              Similarity threshold (0–1)
+              <input
+                type="number"
+                min={0.05}
+                max={1}
+                step={0.05}
+                value={similarityThreshold}
+                onChange={(e) => setSimilarityThreshold(Number(e.target.value))}
+              />
+            </label>
+            <div>
+              <span className="field-label">Candidate visibility</span>
+              <div className="inline-checks">
+                <label className="checkbox-inline">
+                  <input
+                    type="checkbox"
+                    checked={showScore}
+                    onChange={(e) => setShowScore(e.target.checked)}
+                  />
+                  Show final score breakdown
+                </label>
+              </div>
+            </div>
+          </div>
+
           <div className="field-row two-col">
             <div>
               <span className="field-label">Allowed languages</span>
@@ -389,19 +436,6 @@ function AssessmentEditInner({
                     {lang}
                   </label>
                 ))}
-              </div>
-            </div>
-            <div>
-              <span className="field-label">Candidate visibility</span>
-              <div className="inline-checks">
-                <label className="checkbox-inline">
-                  <input
-                    type="checkbox"
-                    checked={showScore}
-                    onChange={(e) => setShowScore(e.target.checked)}
-                  />
-                  Show final score breakdown to candidate after finishing
-                </label>
               </div>
             </div>
           </div>

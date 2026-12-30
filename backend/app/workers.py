@@ -223,26 +223,18 @@ def _record_job_failure(job_id: int, attempts: int, error_message: str) -> Grade
 
 
 def _record_job_success(job_id: int, submission_id: int, result: dict) -> GradeJob | None:
+    """Persist a new Grade row (preserving older grades from prior runs) and mark job done."""
     now = utcnow()
     score = float(result.get("score", 0.0))
     with Session(engine) as session:
-        existing_grade = session.exec(
-            select(Grade).where(Grade.submission_id == submission_id)
-        ).first()
-        if existing_grade is None:
-            session.add(
-                Grade(
-                    submission_id=submission_id,
-                    result_json=result,
-                    score=score,
-                    created_at=now,
-                )
+        session.add(
+            Grade(
+                submission_id=submission_id,
+                result_json=result,
+                score=score,
+                created_at=now,
             )
-        else:
-            existing_grade.result_json = result
-            existing_grade.score = score
-            existing_grade.created_at = now
-            session.add(existing_grade)
+        )
 
         job = session.get(GradeJob, job_id)
         if job is None:

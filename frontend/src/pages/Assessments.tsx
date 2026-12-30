@@ -84,6 +84,7 @@ export default function Assessments({ onUnauthorized }: { onUnauthorized: () => 
                     </p>
                   </div>
                   <div className="row-actions">
+                    <Link to={`/assessments/${a.id}/results`} className="chip">Results</Link>
                     <Link to={`/assessments/${a.id}`} className="q-open">Manage →</Link>
                   </div>
                 </li>

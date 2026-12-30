@@ -11,6 +11,7 @@ from sqlalchemy import func
 from sqlmodel import Session, delete, select
 
 from .assessments import router as assessments_router
+from .results import router as results_router
 from .auth import (
     clear_session_cookie,
     get_current_user,
@@ -92,6 +93,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.include_router(assessments_router)
+app.include_router(results_router)
 
 
 # --- helpers ------------------------------------------------------------------

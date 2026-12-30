@@ -19,7 +19,9 @@ from .models import (
     Assessment,
     AssessmentQuestion,
     Attempt,
+    AuditLog,
     Draft,
+    DraftRevision,
     Grade,
     GradeJob,
     IntegrityEvent,
@@ -32,6 +34,7 @@ from .models import (
     generate_invite_token,
     utcnow,
 )
+from .scoring import allocate_question_marks, resolve_effective_score
 from .schemas import (
     AssessmentCreate,
     AssessmentDetail,
@@ -68,8 +71,63 @@ router = APIRouter()
 
 RUN_SAMPLES_LIMIT = 10
 RUN_SAMPLES_WINDOW_S = 60.0
+MAX_DRAFT_REVISIONS = 100
 _sample_runs_lock = threading.Lock()
 _sample_runs: dict[int, deque[float]] = defaultdict(deque)
+
+
+def _upsert_draft_with_revision(
+    session: Session,
+    attempt_id: int,
+    question_id: int,
+    language: str,
+    code: str,
+    now: datetime,
+) -> Draft:
+    """Upsert Draft and append a DraftRevision only when code changed (capped at 100)."""
+    draft = session.exec(
+        select(Draft).where(Draft.attempt_id == attempt_id, Draft.question_id == question_id)
+    ).first()
+    code_changed = draft is None or draft.code != code
+    if draft is None:
+        draft = Draft(
+            attempt_id=attempt_id,
+            question_id=question_id,
+            language=language,
+            code=code,
+            updated_at=now,
+        )
+    else:
+        draft.language = language
+        draft.code = code
+        draft.updated_at = now
+    session.add(draft)
+
+    if code_changed:
+        session.add(
+            DraftRevision(
+                attempt_id=attempt_id,
+                question_id=question_id,
+                language=language,
+                code=code,
+                saved_at=now,
+            )
+        )
+        session.flush()
+        overflow_ids = list(
+            session.exec(
+                select(DraftRevision.id)
+                .where(
+                    DraftRevision.attempt_id == attempt_id,
+                    DraftRevision.question_id == question_id,
+                )
+                .order_by(DraftRevision.saved_at.desc(), DraftRevision.id.desc())
+                .offset(MAX_DRAFT_REVISIONS)
+            ).all()
+        )
+        if overflow_ids:
+            session.exec(delete(DraftRevision).where(DraftRevision.id.in_(overflow_ids)))
+    return draft
 
 
 def reset_sample_rate_limits() -> None:
@@ -228,7 +286,11 @@ def _assessment_detail(a: Assessment, session: Session) -> AssessmentDetail:
         if sub_ids:
             for j in session.exec(select(GradeJob).where(GradeJob.submission_id.in_(sub_ids))).all():
                 jobs_by_sub[j.submission_id] = j
-            for g in session.exec(select(Grade).where(Grade.submission_id.in_(sub_ids))).all():
+            for g in session.exec(
+                select(Grade)
+                .where(Grade.submission_id.in_(sub_ids))
+                .order_by(Grade.created_at, Grade.id)
+            ).all():
                 grades_by_sub[g.submission_id] = g
         for row_aid, row_type, row_cnt in session.exec(
             select(IntegrityEvent.attempt_id, IntegrityEvent.event_type, func.count(IntegrityEvent.id))
@@ -309,6 +371,8 @@ def _assessment_detail(a: Assessment, session: Session) -> AssessmentDetail:
         closes_at=as_utc(a.closes_at),
         allowed_languages=list(a.allowed_languages or []),
         show_score_to_candidate=a.show_score_to_candidate,
+        total_marks=float(a.total_marks),
+        similarity_threshold=float(a.similarity_threshold),
         question_count=len(q_reads),
         invite_count=len(invite_reads),
         attempt_count=len(attempt_reads),
@@ -365,6 +429,8 @@ def list_assessments(
             closes_at=as_utc(a.closes_at),
             allowed_languages=list(a.allowed_languages or []),
             show_score_to_candidate=a.show_score_to_candidate,
+            total_marks=float(a.total_marks),
+            similarity_threshold=float(a.similarity_threshold),
             question_count=int(q_counts.get(a.id, 0)),
             invite_count=int(inv_counts.get(a.id, 0)),
             attempt_count=int(att_counts.get(a.id, 0)),
@@ -395,6 +461,8 @@ def create_assessment(
         closes_at=as_utc(req.closes_at),
         allowed_languages=langs,
         show_score_to_candidate=req.show_score_to_candidate,
+        total_marks=float(req.total_marks),
+        similarity_threshold=float(req.similarity_threshold),
         created_at=now,
         updated_at=now,
     )
@@ -741,12 +809,26 @@ def _build_candidate_state(
         sub_ids = [s.id for s in subs if s.id is not None]
         jobs_by_sub: dict[int, GradeJob] = {}
         grades_by_sub: dict[int, Grade] = {}
+        audits_by_sub: dict[int, list[AuditLog]] = defaultdict(list)
         if sub_ids:
             for j in session.exec(select(GradeJob).where(GradeJob.submission_id.in_(sub_ids))).all():
                 jobs_by_sub[j.submission_id] = j
-            for g in session.exec(select(Grade).where(Grade.submission_id.in_(sub_ids))).all():
+            for g in session.exec(
+                select(Grade)
+                .where(Grade.submission_id.in_(sub_ids))
+                .order_by(Grade.created_at, Grade.id)
+            ).all():
                 grades_by_sub[g.submission_id] = g
+            for aud in session.exec(
+                select(AuditLog)
+                .where(AuditLog.submission_id.in_(sub_ids))
+                .order_by(AuditLog.created_at, AuditLog.id)
+            ).all():
+                if aud.submission_id is not None:
+                    audits_by_sub[aud.submission_id].append(aud)
 
+        alloc = allocate_question_marks(float(a.total_marks), aq_rows)
+        total_score = 0.0
         total_weighted = 0.0
         max_weighted = 0.0
         grading_complete = True
@@ -756,6 +838,7 @@ def _build_candidate_state(
             q = questions_by_id.get(aq.question_id)
             if q is None:
                 continue
+            q_max_marks = alloc.get(aq.question_id, 0.0)
             max_weighted += aq.points_weight
             sub = subs_by_q.get(aq.question_id)
             if sub is None or sub.id is None:
@@ -764,39 +847,49 @@ def _build_candidate_state(
                         question_id=aq.question_id,
                         title=q.title,
                         points_weight=aq.points_weight,
+                        max_marks=q_max_marks,
                         job_state="not_submitted",
                     )
                 )
                 continue
             j = jobs_by_sub.get(sub.id)
             g = grades_by_sub.get(sub.id)
+            eff_score, _auto_score, active_ov = resolve_effective_score(
+                g, audits_by_sub.get(sub.id, []), q_max_marks
+            )
             job_state = j.state if j is not None else "queued"
             if job_state in ("queued", "running"):
                 grading_complete = False
-            if g is not None and isinstance(g.result_json, dict):
-                rj = g.result_json
-                raw_score = float(g.score)
-                raw_max = float(rj.get("max_score", 10.0) or 10.0)
-                total_weighted += (raw_score / raw_max) * aq.points_weight if raw_max > 0 else 0.0
-                raw_breakdown = rj.get("breakdown") or {}
-                safe_breakdown = {
-                    k: CandidateBreakdownPart(
-                        score=v.get("score"),
-                        max=v.get("max"),
-                        detail=str(v.get("detail", "")),
-                    )
-                    for k, v in raw_breakdown.items()
-                    if isinstance(v, dict)
-                }
+            if eff_score is not None:
+                total_score += eff_score
+                if q_max_marks > 0:
+                    total_weighted += (eff_score / q_max_marks) * aq.points_weight
+                safe_breakdown = None
+                verdict = None
+                if g is not None and isinstance(g.result_json, dict):
+                    rj = g.result_json
+                    verdict = str(rj.get("verdict", ""))
+                    raw_breakdown = rj.get("breakdown") or {}
+                    safe_breakdown = {
+                        k: CandidateBreakdownPart(
+                            score=v.get("score"),
+                            max=v.get("max"),
+                            detail=str(v.get("detail", "")),
+                        )
+                        for k, v in raw_breakdown.items()
+                        if isinstance(v, dict)
+                    }
                 q_scores.append(
                     CandidateQuestionScore(
                         question_id=aq.question_id,
                         title=q.title,
                         points_weight=aq.points_weight,
+                        max_marks=q_max_marks,
                         job_state=job_state,
-                        score=raw_score,
-                        max_score=raw_max,
-                        verdict=str(rj.get("verdict", "")),
+                        score=eff_score,
+                        max_score=q_max_marks,
+                        overridden=active_ov is not None,
+                        verdict=verdict,
                         breakdown=safe_breakdown,
                     )
                 )
@@ -806,11 +899,14 @@ def _build_candidate_state(
                         question_id=aq.question_id,
                         title=q.title,
                         points_weight=aq.points_weight,
+                        max_marks=q_max_marks,
                         job_state=job_state,
                     )
                 )
 
         score_summary = CandidateScoreSummary(
+            total_score=round(total_score, 2),
+            total_marks=round(float(a.total_marks), 2),
             total_weighted=round(total_weighted, 2),
             max_weighted=round(max_weighted, 2),
             grading_complete=grading_complete,
@@ -910,22 +1006,7 @@ def save_draft(
     lang = _require_allowed_language(req.language, a)
 
     now = utcnow()
-    draft = session.exec(
-        select(Draft).where(Draft.attempt_id == att.id, Draft.question_id == question_id)
-    ).first()
-    if draft is None:
-        draft = Draft(
-            attempt_id=att.id,
-            question_id=question_id,
-            language=lang,
-            code=req.code,
-            updated_at=now,
-        )
-    else:
-        draft.language = lang
-        draft.code = req.code
-        draft.updated_at = now
-    session.add(draft)
+    draft = _upsert_draft_with_revision(session, att.id, question_id, lang, req.code, now)
     session.commit()
     session.refresh(draft)
     return DraftSaveResponse(
@@ -1014,23 +1095,8 @@ def submit_question(
     lang = _require_allowed_language(req.language, a)
 
     now = utcnow()
-    # Keep Draft in sync with the submitted code.
-    draft = session.exec(
-        select(Draft).where(Draft.attempt_id == att.id, Draft.question_id == question_id)
-    ).first()
-    if draft is None:
-        draft = Draft(
-            attempt_id=att.id,
-            question_id=question_id,
-            language=lang,
-            code=req.code,
-            updated_at=now,
-        )
-    else:
-        draft.language = lang
-        draft.code = req.code
-        draft.updated_at = now
-    session.add(draft)
+    # Keep Draft (and DraftRevision) in sync with the submitted code.
+    _upsert_draft_with_revision(session, att.id, question_id, lang, req.code, now)
 
     sub = Submission(
         attempt_id=att.id,
@@ -1097,22 +1163,7 @@ def finish_attempt(
             if item.question_id not in assessment_qids or item.question_id in submitted_qids:
                 continue
             lang = _require_allowed_language(item.language, a)
-            draft = session.exec(
-                select(Draft).where(Draft.attempt_id == att.id, Draft.question_id == item.question_id)
-            ).first()
-            if draft is None:
-                draft = Draft(
-                    attempt_id=att.id,
-                    question_id=item.question_id,
-                    language=lang,
-                    code=item.code,
-                    updated_at=now,
-                )
-            else:
-                draft.language = lang
-                draft.code = item.code
-                draft.updated_at = now
-            session.add(draft)
+            _upsert_draft_with_revision(session, att.id, item.question_id, lang, item.code, now)
         session.flush()
 
     jobs = submit_unsubmitted_drafts(session, att, source="finish", now=now)
