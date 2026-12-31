@@ -364,22 +364,107 @@ def sanitize(code: str, entry: str = "", language: str = "python") -> tuple[str,
     return ast.unparse(tree), True
 
 
-_C_COMMENT_OR_STRING_RE = re.compile(
-    r'("(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|//[^\n]*|/\*[\s\S]*?\*/)'
-)
-
-
 def strip_comments_c_like(code: str) -> str:
-    """Remove `//` and `/* */` comments while preserving string and char literals."""
-    def _repl(match: re.Match[str]) -> str:
-        text = match.group(0)
-        if text.startswith("//"):
-            return ""
-        if text.startswith("/*"):
-            return " "
-        return text
+    """Remove `//` and `/* */` comments while preserving string, raw string, and char literals."""
+    n = len(code)
+    i = 0
+    out: list[str] = []
+    while i < n:
+        ch = code[i]
+        nxt = code[i + 1] if i + 1 < n else ""
 
-    return _C_COMMENT_OR_STRING_RE.sub(_repl, code)
+        # Single-line comment
+        if ch == "/" and nxt == "/":
+            i += 2
+            while i < n and code[i] != "\n":
+                i += 1
+            continue
+
+        # Block comment
+        if ch == "/" and nxt == "*":
+            i += 2
+            while i < n and not (code[i] == "*" and i + 1 < n and code[i + 1] == "/"):
+                i += 1
+            i = i + 2 if i < n else n
+            out.append(" ")
+            continue
+
+        # Java text block: """..."""
+        if ch == '"' and code[i:i + 3] == '"""':
+            start = i
+            i += 3
+            while i < n:
+                if code[i] == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if code[i:i + 3] == '"""':
+                    i += 3
+                    break
+                i += 1
+            out.append(code[start:i])
+            continue
+
+        # C++ raw string literal: R"delim(...)delim"
+        if ch == "R" and nxt == '"':
+            lp = code.find("(", i + 2)
+            nl = code.find("\n", i + 2)
+            if lp != -1 and (nl == -1 or lp < nl):
+                delim = code[i + 2:lp]
+                end_marker = ")" + delim + '"'
+                end = code.find(end_marker, lp + 1)
+                if end != -1:
+                    out.append(code[i:end + len(end_marker)])
+                    i = end + len(end_marker)
+                    continue
+
+        # Double-quoted string literal
+        if ch == '"':
+            start = i
+            i += 1
+            while i < n:
+                if code[i] == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if code[i] == '"':
+                    i += 1
+                    break
+                if code[i] == "\n":
+                    break
+                i += 1
+            out.append(code[start:i])
+            continue
+
+        # Single-quoted char literal (ignore C++14 digit separators like 1'000)
+        if ch == "'":
+            prev = code[i - 1] if i > 0 else ""
+            if prev.isalnum() or prev == "_":
+                out.append(ch)
+                i += 1
+                continue
+            start = i
+            j = i + 1
+            closed = False
+            while j < n and code[j] != "\n":
+                if code[j] == "\\" and j + 1 < n:
+                    j += 2
+                    continue
+                if code[j] == "'":
+                    j += 1
+                    closed = True
+                    break
+                j += 1
+            if closed:
+                out.append(code[start:j])
+                i = j
+            else:
+                out.append(ch)
+                i += 1
+            continue
+
+        out.append(ch)
+        i += 1
+
+    return "".join(out)
 
 
 def strip_comments(code: str, language: str = "python") -> str:

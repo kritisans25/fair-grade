@@ -8,9 +8,27 @@ from .sanitize import strip_comments_c_like
 
 _TOKEN = re.compile(r"[A-Za-z_]\w*|\d+(?:\.\d+)?|\S")
 _C_TOKEN = re.compile(
-    r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|[A-Za-z_]\w*|\d+(?:\.\d+)?'
-    r'|==|!=|<=|>=|&&|\|\||::|->|\+\+|--|\+=|-=|\*=|/=|%=|<<|>>|\S'
+    r'"""[\s\S]*?"""'
+    r'|"(?:\\.|[^"\\])*"'
+    r"|'(?:\\.|[^'\\])*'"
+    r"|[A-Za-z_]\w*"
+    r"|\d+(?:'\d+)*(?:\.\d+(?:'\d+)*)?"
+    r"|<<=|>>=|===|!==|\.\.\."
+    r"|==|!=|<=|>=|&&|\|\||::|->|\+\+|--|\+=|-=|\*=|/=|%=|&=|\|=|\^=|<<|>>"
+    r"|[{}\(\)\[\];,.]"
+    r"|\S"
 )
+
+
+def _strip_comments(code: str, language: str = "python") -> str:
+    lang = (language or "python").strip().lower()
+    if lang in ("cpp", "java"):
+        return strip_comments_c_like(code)
+    return re.sub(r"#[^\n]*", "", code)
+
+
+def _normalized_code(code: str, language: str = "python") -> str:
+    return "".join(_strip_comments(code, language=language).split())
 
 
 def tokens(code: str, language: str = "python") -> list[str]:
@@ -36,6 +54,8 @@ def edit_stats(original: str, fixed: str, language: str = "python") -> dict:
     for op, i1, i2, j1, j2 in sm.get_opcodes():
         if op != "equal":
             changed += max(i2 - i1, j2 - j1)
+    if changed == 0 and _normalized_code(original, language) != _normalized_code(fixed, language):
+        changed = 1
     base = max(len(a), 1)
     return {"changed_tokens": changed, "total_tokens": len(a), "ratio": round(changed / base, 4)}
 

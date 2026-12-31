@@ -216,6 +216,43 @@ def test_diffing_cpp_and_java():
     assert java_stats["changed_tokens"] == 1 and java_stats["ratio"] < 0.03
 
 
+@pytest.mark.parametrize("lang,base_fixed", [
+    ("cpp", (
+        "#include <iostream>\n"
+        "int main() {\n"
+        "    int total = 1'000;\n"
+        "    std::cout << total << '\\n';\n"
+        "    return 0;\n"
+        "}\n"
+    )),
+    ("java", (
+        "public class Main {\n"
+        "    public static void main(String[] args) {\n"
+        "        int total = 1000;\n"
+        "        System.out.println(total);\n"
+        "    }\n"
+        "}\n"
+    )),
+])
+def test_diffing_punctuation_and_comment_invariants(lang, base_fixed):
+    # Deleting one extra closing brace "}}" -> "}" = 1 changed token
+    extra_brace = base_fixed.replace("}\n", "}}\n", 1) if lang == "cpp" else base_fixed[:-2] + "}}\n"
+    fixed_brace = base_fixed if lang == "cpp" else base_fixed[:-2] + "}\n"
+    assert edit_stats(extra_brace, fixed_brace, language=lang)["changed_tokens"] == 1
+
+    # Adding a missing ";" = 1 changed token
+    missing_semi = base_fixed.replace(";", "", 1)
+    assert edit_stats(missing_semi, base_fixed, language=lang)["changed_tokens"] == 1
+
+    # Renaming a variable in one place = 1 changed token
+    renamed_once = base_fixed.replace("total", "sumValue", 1)
+    assert edit_stats(renamed_once, base_fixed, language=lang)["changed_tokens"] == 1
+
+    # Comment-only (and whitespace) change = 0 changed tokens
+    commented = "// first comment\n/* block\ncomment */\n" + base_fixed
+    assert edit_stats(commented, base_fixed, language=lang)["changed_tokens"] == 0
+
+
 def test_prompts_state_language_and_fence():
     spec, _ = _seeded("Two Sum")
     rp_cpp = llm_mod.repair_prompt(spec, "int main() {}", "error", language="cpp")
