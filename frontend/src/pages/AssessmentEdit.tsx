@@ -7,7 +7,7 @@ import type {
   QuestionSummary,
 } from '../types'
 
-const ALL_LANGUAGES = ['python']
+const ALL_LANGUAGES = ['python', 'cpp', 'java']
 
 function toLocalInput(iso: string | null): string {
   if (!iso) return ''

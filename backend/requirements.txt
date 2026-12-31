@@ -6,3 +6,6 @@ sqlmodel>=0.0.22
 alembic>=1.13
 pwdlib[argon2]>=0.2
 itsdangerous>=2.2
+tree-sitter==0.24.0
+tree-sitter-cpp==0.23.4
+tree-sitter-java==0.23.5

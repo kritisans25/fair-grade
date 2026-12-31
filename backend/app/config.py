@@ -86,7 +86,7 @@ class Settings:
     sweep_interval_seconds: float = field(default_factory=lambda: max(1.0, _float("SWEEP_INTERVAL_SECONDS", 30.0)))
     # auto: Docker if the image is present, else local subprocess. docker: require Docker. local: never Docker.
     sandbox: str = field(default_factory=lambda: os.environ.get("SANDBOX", "auto").lower())
-    sandbox_image: str = field(default_factory=lambda: os.environ.get("SANDBOX_IMAGE", "python:3.12-slim"))
+    sandbox_image: str = field(default_factory=lambda: os.environ.get("SANDBOX_IMAGE", "fairgrade-sandbox"))
     sandbox_timeout: float = field(default_factory=lambda: _float("SANDBOX_TIMEOUT", 60))
     # Default in sandbox.py: 180s in Docker, 300s in local mode.
     verify_timeout: float | None = field(default_factory=lambda: _optional_float("VERIFY_TIMEOUT"))

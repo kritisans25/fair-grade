@@ -66,6 +66,7 @@ def build_question_spec(q: Question, tests: list[TestCase], language: str) -> Qu
         test_cases=test_cases,
         language=language,
         reference_solution=q.reference_solution or "",
+        reference_language=q.reference_language or "python",
     )
 
 

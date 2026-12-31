@@ -19,6 +19,7 @@ GROWTH_MIN_PASS_RATIO = 0.5
 def build_job(problem: QuestionSpec, language: str | None = None) -> dict:
     job = {
         "language": language or problem.language,
+        "reference_language": getattr(problem, "reference_language", "python") or "python",
         "checker": problem.checker,
         "tests": problem.tests(),
         "test_timeout": 5.0,
@@ -53,6 +54,23 @@ def _failure_text(report: dict) -> str:
         for t in failed)
 
 
+def _pick_cross_language_n_small(
+    stu_by_n: dict[int, float],
+    ref_by_n: dict[int, float],
+    n_ref: int,
+) -> int | None:
+    common = sorted(n for n in (set(stu_by_n) & set(ref_by_n)) if n < n_ref)
+    if not common:
+        return None
+    reliable = [
+        n for n in common
+        if stu_by_n[n] >= NOISE_FLOOR_MS and ref_by_n[n] >= NOISE_FLOOR_MS
+    ]
+    pool = reliable or common
+    target_small = n_ref / 16.0
+    return min(pool, key=lambda n: (abs(n - target_small), n))
+
+
 def _efficiency_from_reference(growth: dict | None, weight: float) -> tuple[float, str, float | None]:
     if not growth or growth.get("status") != "ok":
         return 0.0, "Could not measure efficiency (solution did not run correctly on enough tests).", None
@@ -62,6 +80,25 @@ def _efficiency_from_reference(growth: dict | None, weight: float) -> tuple[floa
     stu_net = growth.get("stu_net_ms")
     if n_stu >= n_ref and ref_net is not None and stu_net is not None:
         ratio = stu_net / max(ref_net, 1e-6)
+        if growth.get("cross_language"):
+            stu_by_n = {p["n"]: p["ms"] for p in growth.get("points") or []}
+            ref_by_n = {p["n"]: p["ms"] for p in growth.get("ref_points") or []}
+            n_small = _pick_cross_language_n_small(stu_by_n, ref_by_n, n_ref)
+            if n_small is None:
+                return 0.0, "Could not compare relative growth across input sizes.", None
+            ratio_small = stu_by_n[n_small] / max(ref_by_n[n_small], 1e-6)
+            growth_ratio = ratio / max(ratio_small, 1e-6)
+            if growth_ratio <= 4.0:
+                pts = weight
+            elif growth_ratio <= 8.0:
+                pts = round(weight * 2 / 3, 2)
+            else:
+                pts = round(weight / 3, 2)
+            detail = (
+                f"Between n={n_small:,} and n={n_ref:,}, your time relative to the reference "
+                f"grew {growth_ratio:.1f}x."
+            )
+            return pts, detail, round(growth_ratio, 2)
         if ratio <= 4.0:
             pts = weight
         elif ratio <= 20.0:
@@ -95,9 +132,12 @@ def _repair_penalty(ratio: float) -> float:
     return 3.0
 
 
-def _review(model, problem: QuestionSpec, code: str) -> dict:
-    sanitized, parsed = sanitize(code)
-    raw = model.complete_json(llm_mod.RUBRIC_SYSTEM, llm_mod.rubric_prompt(problem, sanitized))
+def _review(model, problem: QuestionSpec, code: str, language: str = "python") -> dict:
+    sanitized, parsed = sanitize(code, language=language)
+    raw = model.complete_json(
+        llm_mod.RUBRIC_SYSTEM,
+        llm_mod.rubric_prompt(problem, sanitized, language=language),
+    )
     by_id = {c.get("id"): c for c in raw.get("criteria", []) if isinstance(c, dict)}
     criteria, got, possible = [], 0.0, 0
     for c in problem.rubric:
@@ -116,12 +156,14 @@ def _review(model, problem: QuestionSpec, code: str) -> dict:
             "sanitized_code": sanitized, "parsed": parsed}
 
 
-def grade(problem: QuestionSpec, code: str, model=None, use_default_model: bool = True) -> dict:
+def grade(problem: QuestionSpec, code: str, model=None, use_default_model: bool = True,
+          language: str | None = None) -> dict:
     t0 = time.perf_counter()
     if model is None and use_default_model:
         model = llm_mod.default_model()
     weights = settings.weights
-    job = build_job(problem)
+    lang = (language or problem.language or "python").strip().lower()
+    job = build_job(problem, language=lang)
 
     original = run_harness(code, job)
     original_ratio = _pass_ratio(original)
@@ -131,17 +173,19 @@ def grade(problem: QuestionSpec, code: str, model=None, use_default_model: bool 
     review_future = None
     # The review can start at once unless the code does not even parse (then we review the fix).
     if model is not None and not original.get("fatal"):
-        review_future = pool.submit(_review, model, problem, code)
+        review_future = pool.submit(_review, model, problem, code, lang)
 
     repair = {"needed": original_ratio < 1.0, "attempted": False}
     effective, effective_code = original, code
     if repair["needed"] and model is not None:
         repair["attempted"] = True
         try:
-            out = model.complete_json(llm_mod.REPAIR_SYSTEM,
-                                      llm_mod.repair_prompt(problem, code, _failure_text(original)))
+            out = model.complete_json(
+                llm_mod.REPAIR_SYSTEM,
+                llm_mod.repair_prompt(problem, code, _failure_text(original), language=lang),
+            )
             fixed = str(out.get("fixed_code", "")).strip("\n") + "\n"
-            stats = edit_stats(code, fixed)
+            stats = edit_stats(code, fixed, language=lang)
             rerun = run_harness(fixed, job)
             rerun_ratio = _pass_ratio(rerun)
             minor = stats["ratio"] <= settings.minor_repair_max_ratio and rerun_ratio > original_ratio
@@ -159,7 +203,7 @@ def grade(problem: QuestionSpec, code: str, model=None, use_default_model: bool 
             repair["error"] = str(e)
 
     if model is not None and review_future is None:
-        review_future = pool.submit(_review, model, problem, effective_code)
+        review_future = pool.submit(_review, model, problem, effective_code, lang)
 
     # --- correctness and efficiency come from measurement, not opinion ---------------
     eff_ratio = _pass_ratio(effective)
@@ -185,6 +229,10 @@ def grade(problem: QuestionSpec, code: str, model=None, use_default_model: bool 
         complexity["n_stu"] = growth.get("n_stu")
         complexity["ref_net_ms"] = growth.get("ref_net_ms")
         complexity["stu_net_ms"] = growth.get("stu_net_ms")
+        if growth.get("cross_language"):
+            complexity["cross_language"] = True
+            complexity["ref_startup_ms"] = growth.get("ref_startup_ms")
+            complexity["ref_points"] = growth.get("ref_points")
     elif growth:
         complexity = {"tier": None, "label": "error", "note": growth.get("error"), "points": growth.get("points", [])}
 
@@ -192,6 +240,17 @@ def grade(problem: QuestionSpec, code: str, model=None, use_default_model: bool 
         efficiency, eff_detail, ratio = _efficiency_from_reference(growth, weights.efficiency)
         if complexity is not None:
             complexity["ratio"] = ratio
+            if growth.get("cross_language") and growth.get("n_stu", 0) >= growth["n_ref"] and growth.get("ref_net_ms") is not None and growth.get("stu_net_ms") is not None:
+                stu_by_n = {p["n"]: p["ms"] for p in growth.get("points") or []}
+                ref_by_n = {p["n"]: p["ms"] for p in growth.get("ref_points") or []}
+                n_small = _pick_cross_language_n_small(stu_by_n, ref_by_n, growth["n_ref"])
+                if n_small is not None:
+                    ratio_small = stu_by_n[n_small] / max(ref_by_n[n_small], 1e-6)
+                    ratio_ref = growth["stu_net_ms"] / max(growth["ref_net_ms"], 1e-6)
+                    complexity["n_small"] = n_small
+                    complexity["ratio_small"] = round(ratio_small, 4)
+                    complexity["ratio_ref"] = round(ratio_ref, 4)
+                    complexity["growth_ratio"] = ratio
     else:
         efficiency, eff_detail = _efficiency_points(complexity, problem.target_tier, weights.efficiency)
     if eff_ratio < GROWTH_MIN_PASS_RATIO:

@@ -221,6 +221,212 @@ SEED_QUESTIONS: list[dict] = [
                     "        break\n"
                 ),
             },
+            {
+                "name": "C++ optimal (hash map)",
+                "language": "cpp",
+                "code": (
+                    "#include <iostream>\n"
+                    "#include <unordered_map>\n"
+                    "#include <vector>\n\n"
+                    "int main() {\n"
+                    "    std::ios::sync_with_stdio(false);\n"
+                    "    std::cin.tie(nullptr);\n"
+                    "    int n;\n"
+                    "    long long target;\n"
+                    "    if (!(std::cin >> n >> target)) return 0;\n"
+                    "    std::vector<long long> nums(n);\n"
+                    "    for (int i = 0; i < n; ++i) std::cin >> nums[i];\n"
+                    "    std::unordered_map<long long, int> seen;\n"
+                    "    seen.reserve(static_cast<std::size_t>(n) * 2);\n"
+                    "    for (int i = 0; i < n; ++i) {\n"
+                    "        long long need = target - nums[i];\n"
+                    "        auto it = seen.find(need);\n"
+                    "        if (it != seen.end()) {\n"
+                    "            std::cout << it->second << ' ' << i << '\\n';\n"
+                    "            return 0;\n"
+                    "        }\n"
+                    "        seen[nums[i]] = i;\n"
+                    "    }\n"
+                    "    return 0;\n"
+                    "}\n"
+                ),
+            },
+            {
+                "name": "C++ brute force",
+                "language": "cpp",
+                "code": (
+                    "#include <iostream>\n"
+                    "#include <vector>\n\n"
+                    "int main() {\n"
+                    "    std::ios::sync_with_stdio(false);\n"
+                    "    std::cin.tie(nullptr);\n"
+                    "    int n;\n"
+                    "    long long target;\n"
+                    "    if (!(std::cin >> n >> target)) return 0;\n"
+                    "    std::vector<long long> nums(n);\n"
+                    "    for (int i = 0; i < n; ++i) std::cin >> nums[i];\n"
+                    "    for (int i = 0; i < n; ++i) {\n"
+                    "        for (int j = i + 1; j < n; ++j) {\n"
+                    "            if (nums[i] + nums[j] == target) {\n"
+                    "                std::cout << i << ' ' << j << '\\n';\n"
+                    "                return 0;\n"
+                    "            }\n"
+                    "        }\n"
+                    "    }\n"
+                    "    return 0;\n"
+                    "}\n"
+                ),
+            },
+            {
+                "name": "C++ compile slip",
+                "language": "cpp",
+                "code": (
+                    "#include <iostream>\n"
+                    "#include <unordered_map>\n"
+                    "#include <vector>\n\n"
+                    "int main() {\n"
+                    "    std::ios::sync_with_stdio(false);\n"
+                    "    std::cin.tie(nullptr);\n"
+                    "    int n;\n"
+                    "    long long target;\n"
+                    "    if (!(std::cin >> n >> target)) return 0;\n"
+                    "    std::vector<long long> nums(n);\n"
+                    "    for (int i = 0; i < n; ++i) std::cin >> nums[i];\n"
+                    "    std::unordered_map<long long, int> seen\n"
+                    "    seen.reserve(static_cast<std::size_t>(n) * 2);\n"
+                    "    for (int i = 0; i < n; ++i) {\n"
+                    "        long long need = target - nums[i];\n"
+                    "        auto it = seen.find(need);\n"
+                    "        if (it != seen.end()) {\n"
+                    "            std::cout << it->second << ' ' << i << '\\n';\n"
+                    "            return 0;\n"
+                    "        }\n"
+                    "        seen[nums[i]] = i;\n"
+                    "    }\n"
+                    "    return 0;\n"
+                    "}\n"
+                ),
+            },
+            {
+                "name": "Java optimal (hash map)",
+                "language": "java",
+                "code": (
+                    "import java.io.BufferedReader;\n"
+                    "import java.io.IOException;\n"
+                    "import java.io.InputStreamReader;\n"
+                    "import java.util.HashMap;\n"
+                    "import java.util.StringTokenizer;\n\n"
+                    "public class Main {\n"
+                    "    public static void main(String[] args) throws IOException {\n"
+                    "        BufferedReader br = new BufferedReader(new InputStreamReader(System.in));\n"
+                    "        StringTokenizer st = null;\n"
+                    "        String line = br.readLine();\n"
+                    "        if (line == null) return;\n"
+                    "        st = new StringTokenizer(line);\n"
+                    "        int n = Integer.parseInt(st.nextToken());\n"
+                    "        long target = Long.parseLong(st.nextToken());\n"
+                    "        long[] nums = new long[n];\n"
+                    "        for (int i = 0; i < n; i++) {\n"
+                    "            while (st == null || !st.hasMoreTokens()) {\n"
+                    "                line = br.readLine();\n"
+                    "                if (line == null) return;\n"
+                    "                st = new StringTokenizer(line);\n"
+                    "            }\n"
+                    "            nums[i] = Long.parseLong(st.nextToken());\n"
+                    "        }\n"
+                    "        HashMap<Long, Integer> seen = new HashMap<>(n * 2);\n"
+                    "        for (int i = 0; i < n; i++) {\n"
+                    "            long need = target - nums[i];\n"
+                    "            Integer prev = seen.get(need);\n"
+                    "            if (prev != null) {\n"
+                    "                System.out.println(prev + \" \" + i);\n"
+                    "                return;\n"
+                    "            }\n"
+                    "            seen.put(nums[i], i);\n"
+                    "        }\n"
+                    "    }\n"
+                    "}\n"
+                ),
+            },
+            {
+                "name": "Java brute force",
+                "language": "java",
+                "code": (
+                    "import java.io.BufferedReader;\n"
+                    "import java.io.IOException;\n"
+                    "import java.io.InputStreamReader;\n"
+                    "import java.util.StringTokenizer;\n\n"
+                    "public class Main {\n"
+                    "    public static void main(String[] args) throws IOException {\n"
+                    "        BufferedReader br = new BufferedReader(new InputStreamReader(System.in));\n"
+                    "        StringTokenizer st = null;\n"
+                    "        String line = br.readLine();\n"
+                    "        if (line == null) return;\n"
+                    "        st = new StringTokenizer(line);\n"
+                    "        int n = Integer.parseInt(st.nextToken());\n"
+                    "        long target = Long.parseLong(st.nextToken());\n"
+                    "        long[] nums = new long[n];\n"
+                    "        for (int i = 0; i < n; i++) {\n"
+                    "            while (st == null || !st.hasMoreTokens()) {\n"
+                    "                line = br.readLine();\n"
+                    "                if (line == null) return;\n"
+                    "                st = new StringTokenizer(line);\n"
+                    "            }\n"
+                    "            nums[i] = Long.parseLong(st.nextToken());\n"
+                    "        }\n"
+                    "        for (int i = 0; i < n; i++) {\n"
+                    "            for (int j = i + 1; j < n; j++) {\n"
+                    "                if (nums[i] + nums[j] == target) {\n"
+                    "                    System.out.println(i + \" \" + j);\n"
+                    "                    return;\n"
+                    "                }\n"
+                    "            }\n"
+                    "        }\n"
+                    "    }\n"
+                    "}\n"
+                ),
+            },
+            {
+                "name": "Java compile slip",
+                "language": "java",
+                "code": (
+                    "import java.io.BufferedReader;\n"
+                    "import java.io.IOException;\n"
+                    "import java.io.InputStreamReader;\n"
+                    "import java.util.HashMap;\n"
+                    "import java.util.StringTokenizer;\n\n"
+                    "public class Main {\n"
+                    "    public static void main(String[] args) throws IOException {\n"
+                    "        BufferedReader br = new BufferedReader(new InputStreamReader(System.in));\n"
+                    "        StringTokenizer st = null;\n"
+                    "        String line = br.readLine();\n"
+                    "        if (line == null) return;\n"
+                    "        st = new StringTokenizer(line);\n"
+                    "        int n = Integer.parseInt(st.nextToken());\n"
+                    "        long target = Long.parseLong(st.nextToken());\n"
+                    "        long[] nums = new long[n];\n"
+                    "        for (int i = 0; i < n; i++) {\n"
+                    "            while (st == null || !st.hasMoreTokens()) {\n"
+                    "                line = br.readLine();\n"
+                    "                if (line == null) return;\n"
+                    "                st = new StringTokenizer(line);\n"
+                    "            }\n"
+                    "            nums[i] = Long.parseLong(st.nextToken());\n"
+                    "        }\n"
+                    "        HashMap<Long, Integer> seen = new HashMap<>(n * 2)\n"
+                    "        for (int i = 0; i < n; i++) {\n"
+                    "            long need = target - nums[i];\n"
+                    "            Integer prev = seen.get(need);\n"
+                    "            if (prev != null) {\n"
+                    "                System.out.println(prev + \" \" + i);\n"
+                    "                return;\n"
+                    "            }\n"
+                    "            seen.put(nums[i], i);\n"
+                    "        }\n"
+                    "    }\n"
+                    "}\n"
+                ),
+            },
         ],
         "status": "published",
         "test_cases": _build_tests(
@@ -325,6 +531,200 @@ SEED_QUESTIONS: list[dict] = [
                     "    cur = max(x, cur + x)\n"
                     "    best = max(best, cur)\n"
                     "print(best)\n"
+                ),
+            },
+            {
+                "name": "C++ optimal (Kadane)",
+                "language": "cpp",
+                "code": (
+                    "#include <algorithm>\n"
+                    "#include <iostream>\n\n"
+                    "int main() {\n"
+                    "    std::ios::sync_with_stdio(false);\n"
+                    "    std::cin.tie(nullptr);\n"
+                    "    int n;\n"
+                    "    if (!(std::cin >> n) || n <= 0) return 0;\n"
+                    "    long long x;\n"
+                    "    std::cin >> x;\n"
+                    "    long long best = x, cur = x;\n"
+                    "    for (int i = 1; i < n; ++i) {\n"
+                    "        std::cin >> x;\n"
+                    "        cur = std::max(x, cur + x);\n"
+                    "        best = std::max(best, cur);\n"
+                    "    }\n"
+                    "    std::cout << best << '\\n';\n"
+                    "    return 0;\n"
+                    "}\n"
+                ),
+            },
+            {
+                "name": "C++ brute force",
+                "language": "cpp",
+                "code": (
+                    "#include <algorithm>\n"
+                    "#include <iostream>\n"
+                    "#include <vector>\n\n"
+                    "int main() {\n"
+                    "    std::ios::sync_with_stdio(false);\n"
+                    "    std::cin.tie(nullptr);\n"
+                    "    int n;\n"
+                    "    if (!(std::cin >> n) || n <= 0) return 0;\n"
+                    "    std::vector<long long> nums(n);\n"
+                    "    for (int i = 0; i < n; ++i) std::cin >> nums[i];\n"
+                    "    long long best = nums[0];\n"
+                    "    for (int i = 0; i < n; ++i) {\n"
+                    "        long long total = 0;\n"
+                    "        for (int j = i; j < n; ++j) {\n"
+                    "            total += nums[j];\n"
+                    "            best = std::max(best, total);\n"
+                    "        }\n"
+                    "    }\n"
+                    "    std::cout << best << '\\n';\n"
+                    "    return 0;\n"
+                    "}\n"
+                ),
+            },
+            {
+                "name": "C++ compile slip",
+                "language": "cpp",
+                "code": (
+                    "#include <algorithm>\n"
+                    "#include <iostream>\n\n"
+                    "int main() {\n"
+                    "    std::ios::sync_with_stdio(false);\n"
+                    "    std::cin.tie(nullptr);\n"
+                    "    int n;\n"
+                    "    if (!(std::cin >> n) || n <= 0) return 0;\n"
+                    "    long long x;\n"
+                    "    std::cin >> x;\n"
+                    "    long long best = x, cur = x\n"
+                    "    for (int i = 1; i < n; ++i) {\n"
+                    "        std::cin >> x;\n"
+                    "        cur = std::max(x, cur + x);\n"
+                    "        best = std::max(best, cur);\n"
+                    "    }\n"
+                    "    std::cout << best << '\\n';\n"
+                    "    return 0;\n"
+                    "}\n"
+                ),
+            },
+            {
+                "name": "Java optimal (Kadane)",
+                "language": "java",
+                "code": (
+                    "import java.io.BufferedReader;\n"
+                    "import java.io.IOException;\n"
+                    "import java.io.InputStreamReader;\n"
+                    "import java.util.StringTokenizer;\n\n"
+                    "public class Main {\n"
+                    "    public static void main(String[] args) throws IOException {\n"
+                    "        BufferedReader br = new BufferedReader(new InputStreamReader(System.in));\n"
+                    "        StringTokenizer st = null;\n"
+                    "        String line = br.readLine();\n"
+                    "        if (line == null) return;\n"
+                    "        st = new StringTokenizer(line);\n"
+                    "        int n = Integer.parseInt(st.nextToken());\n"
+                    "        if (n <= 0) return;\n"
+                    "        long first = 0;\n"
+                    "        while (!st.hasMoreTokens()) {\n"
+                    "            line = br.readLine();\n"
+                    "            if (line == null) return;\n"
+                    "            st = new StringTokenizer(line);\n"
+                    "        }\n"
+                    "        first = Long.parseLong(st.nextToken());\n"
+                    "        long best = first, cur = first;\n"
+                    "        for (int i = 1; i < n; i++) {\n"
+                    "            while (!st.hasMoreTokens()) {\n"
+                    "                line = br.readLine();\n"
+                    "                if (line == null) return;\n"
+                    "                st = new StringTokenizer(line);\n"
+                    "            }\n"
+                    "            long x = Long.parseLong(st.nextToken());\n"
+                    "            cur = Math.max(x, cur + x);\n"
+                    "            best = Math.max(best, cur);\n"
+                    "        }\n"
+                    "        System.out.println(best);\n"
+                    "    }\n"
+                    "}\n"
+                ),
+            },
+            {
+                "name": "Java brute force",
+                "language": "java",
+                "code": (
+                    "import java.io.BufferedReader;\n"
+                    "import java.io.IOException;\n"
+                    "import java.io.InputStreamReader;\n"
+                    "import java.util.StringTokenizer;\n\n"
+                    "public class Main {\n"
+                    "    public static void main(String[] args) throws IOException {\n"
+                    "        BufferedReader br = new BufferedReader(new InputStreamReader(System.in));\n"
+                    "        StringTokenizer st = null;\n"
+                    "        String line = br.readLine();\n"
+                    "        if (line == null) return;\n"
+                    "        st = new StringTokenizer(line);\n"
+                    "        int n = Integer.parseInt(st.nextToken());\n"
+                    "        if (n <= 0) return;\n"
+                    "        long[] nums = new long[n];\n"
+                    "        for (int i = 0; i < n; i++) {\n"
+                    "            while (!st.hasMoreTokens()) {\n"
+                    "                line = br.readLine();\n"
+                    "                if (line == null) return;\n"
+                    "                st = new StringTokenizer(line);\n"
+                    "            }\n"
+                    "            nums[i] = Long.parseLong(st.nextToken());\n"
+                    "        }\n"
+                    "        long best = nums[0];\n"
+                    "        for (int i = 0; i < n; i++) {\n"
+                    "            long total = 0;\n"
+                    "            for (int j = i; j < n; j++) {\n"
+                    "                total += nums[j];\n"
+                    "                best = Math.max(best, total);\n"
+                    "            }\n"
+                    "        }\n"
+                    "        System.out.println(best);\n"
+                    "    }\n"
+                    "}\n"
+                ),
+            },
+            {
+                "name": "Java compile slip",
+                "language": "java",
+                "code": (
+                    "import java.io.BufferedReader;\n"
+                    "import java.io.IOException;\n"
+                    "import java.io.InputStreamReader;\n"
+                    "import java.util.StringTokenizer;\n\n"
+                    "public class Main {\n"
+                    "    public static void main(String[] args) throws IOException {\n"
+                    "        BufferedReader br = new BufferedReader(new InputStreamReader(System.in));\n"
+                    "        StringTokenizer st = null;\n"
+                    "        String line = br.readLine();\n"
+                    "        if (line == null) return;\n"
+                    "        st = new StringTokenizer(line);\n"
+                    "        int n = Integer.parseInt(st.nextToken());\n"
+                    "        if (n <= 0) return;\n"
+                    "        long first = 0;\n"
+                    "        while (!st.hasMoreTokens()) {\n"
+                    "            line = br.readLine();\n"
+                    "            if (line == null) return;\n"
+                    "            st = new StringTokenizer(line);\n"
+                    "        }\n"
+                    "        first = Long.parseLong(st.nextToken());\n"
+                    "        long best = first, cur = first\n"
+                    "        for (int i = 1; i < n; i++) {\n"
+                    "            while (!st.hasMoreTokens()) {\n"
+                    "                line = br.readLine();\n"
+                    "                if (line == null) return;\n"
+                    "                st = new StringTokenizer(line);\n"
+                    "            }\n"
+                    "            long x = Long.parseLong(st.nextToken());\n"
+                    "            cur = Math.max(x, cur + x);\n"
+                    "            best = Math.max(best, cur);\n"
+                    "        }\n"
+                    "        System.out.println(best);\n"
+                    "    }\n"
+                    "}\n"
                 ),
             },
         ],

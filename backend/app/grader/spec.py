@@ -36,6 +36,7 @@ class QuestionSpec:
     test_cases: tuple[dict, ...]
     language: str = "python"
     reference_solution: str = ""
+    reference_language: str = "python"
 
     def tests(self) -> list[dict]:
         return [dict(t) for t in self.test_cases]

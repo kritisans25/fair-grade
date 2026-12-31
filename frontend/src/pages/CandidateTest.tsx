@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import Editor, { type OnMount } from '@monaco-editor/react'
 import * as api from '../api'
+import { LANGUAGE_LABELS, isAnyStarter, starterForLanguage } from '../starters'
 import type {
   CandidateAssessmentState,
   CandidateQuestion,
@@ -73,9 +74,10 @@ function CandidateTestInner({ token }: { token: string }) {
       for (const q of next.questions) {
         if (preserveLocal && merged[q.id]) continue
         const saved = byQ.get(q.id)
+        const lang = saved?.language ?? defaultLang
         merged[q.id] = {
-          language: saved?.language ?? defaultLang,
-          code: saved?.code ?? q.starter,
+          language: lang,
+          code: saved?.code ?? starterForLanguage(lang, q.starter),
         }
       }
       return merged
@@ -527,10 +529,17 @@ function CandidateTestInner({ token }: { token: string }) {
                   <select
                     value={activeDraft.language}
                     disabled={isLocked}
-                    onChange={(e) => updateDraft(activeQuestion.id, { language: e.target.value })}
+                    onChange={(e) => {
+                      const nextLang = e.target.value
+                      const patch: Partial<{ language: string; code: string }> = { language: nextLang }
+                      if (isAnyStarter(activeDraft.code, activeQuestion.starter)) {
+                        patch.code = starterForLanguage(nextLang, activeQuestion.starter)
+                      }
+                      updateDraft(activeQuestion.id, patch)
+                    }}
                   >
                     {state.allowed_languages.map((lang) => (
-                      <option key={lang} value={lang}>{lang}</option>
+                      <option key={lang} value={lang}>{LANGUAGE_LABELS[lang] ?? lang}</option>
                     ))}
                   </select>
                 </label>

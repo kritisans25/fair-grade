@@ -1,6 +1,7 @@
 export interface Sample {
   name: string
   code: string
+  language?: string
 }
 
 export interface User {

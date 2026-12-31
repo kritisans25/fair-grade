@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom'
 import Editor from '@monaco-editor/react'
 import * as api from '../api'
 import Result from '../Result'
+import { LANGUAGE_LABELS, SUPPORTED_LANGUAGES, isAnyStarter, starterForLanguage } from '../starters'
 import type { GradeResult, QuestionDetail } from '../types'
 
 export default function QuestionTry({ onUnauthorized }: { onUnauthorized: () => void }) {
@@ -14,6 +15,7 @@ function QuestionTryInner({ id, onUnauthorized }: { id: string; onUnauthorized: 
   const [question, setQuestion] = useState<QuestionDetail | null>(null)
   const [loading, setLoading] = useState(Boolean(id))
   const [notFound, setNotFound] = useState(false)
+  const [language, setLanguage] = useState<string>('python')
   const [draft, setDraft] = useState<string>('')
   const [result, setResult] = useState<GradeResult | null>(null)
   const [busy, setBusy] = useState(false)
@@ -62,7 +64,7 @@ function QuestionTryInner({ id, onUnauthorized }: { id: string; onUnauthorized: 
     setElapsed(0)
     setError(null)
     try {
-      setResult(await api.tryQuestion(question.id, draft))
+      setResult(await api.tryQuestion(question.id, draft, language))
     } catch (err: unknown) {
       if (err instanceof api.ApiError && err.status === 401) {
         onUnauthorized()
@@ -120,13 +122,45 @@ function QuestionTryInner({ id, onUnauthorized }: { id: string; onUnauthorized: 
         </div>
 
         <div className="samples">
+          <label className="lang-picker">
+            Language
+            <select
+              value={language}
+              onChange={(e) => {
+                const nextLang = e.target.value
+                setLanguage(nextLang)
+                setResult(null)
+                if (isAnyStarter(draft, question.starter)) {
+                  setDraft(starterForLanguage(nextLang, question.starter))
+                }
+              }}
+            >
+              {SUPPORTED_LANGUAGES.map((lang) => (
+                <option key={lang} value={lang}>{LANGUAGE_LABELS[lang] ?? lang}</option>
+              ))}
+            </select>
+          </label>
           <span>Try a sample answer:</span>
           {question.samples.map((s) => (
-            <button key={s.name} className="chip" onClick={() => { setDraft(s.code); setResult(null) }}>
+            <button
+              key={s.name}
+              className="chip"
+              onClick={() => {
+                setLanguage(s.language ?? 'python')
+                setDraft(s.code)
+                setResult(null)
+              }}
+            >
               {s.name}
             </button>
           ))}
-          <button className="chip quiet" onClick={() => { setDraft(question.starter); setResult(null) }}>
+          <button
+            className="chip quiet"
+            onClick={() => {
+              setDraft(starterForLanguage(language, question.starter))
+              setResult(null)
+            }}
+          >
             Clear
           </button>
         </div>
@@ -134,7 +168,7 @@ function QuestionTryInner({ id, onUnauthorized }: { id: string; onUnauthorized: 
         <div className="editor">
           <Editor
             height="100%"
-            language="python"
+            language={language}
             value={draft}
             onChange={(v) => setDraft(v ?? '')}
             options={{

@@ -39,6 +39,7 @@ class RubricCriterionIn(BaseModel):
 class SampleIn(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     code: str
+    language: str = Field(default="python", max_length=30)
 
 
 class SampleTestIn(BaseModel):
@@ -175,6 +176,7 @@ class QuestionDetail(QuestionSummary):
 
 class TryRequest(BaseModel):
     code: str = Field(max_length=20_000)
+    language: str = Field(default="python", max_length=30)
 
 
 # --- assessments & candidate testing -----------------------------------------

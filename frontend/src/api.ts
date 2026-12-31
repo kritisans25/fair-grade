@@ -76,11 +76,11 @@ export const getQuestions = () => call<QuestionSummary[]>('/api/questions')
 
 export const getQuestion = (id: number | string) => call<QuestionDetail>(`/api/questions/${id}`)
 
-export const tryQuestion = (id: number | string, code: string) =>
+export const tryQuestion = (id: number | string, code: string, language = 'python') =>
   call<GradeResult>(`/api/questions/${id}/try`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ code }),
+    body: JSON.stringify({ code, language }),
   })
 
 export const generateQuestion = (raw_text: string, sample_tests: SampleTestInput[]) =>

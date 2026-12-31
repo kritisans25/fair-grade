@@ -32,6 +32,7 @@ from .grader.authoring import (
     summarize_llm_usage,
 )
 from .grader.pipeline import grade
+from .grader.runners import RUNNERS
 from .grader.sandbox import SandboxError, cleanup_leftover_containers, sandbox_mode
 from .grader.spec import TIERS, Criterion, QuestionSpec
 from .models import Question, QuestionJob, TestCase, User, utcnow
@@ -448,6 +449,7 @@ def question_to_spec(q: Question, tests: list[TestCase]) -> QuestionSpec:
         test_cases=test_cases,
         language=q.reference_language or "python",
         reference_solution=q.reference_solution or "",
+        reference_language=q.reference_language or "python",
     )
 
 
@@ -878,11 +880,15 @@ def try_question(
     assert q.id is not None
     if not req.code.strip():
         raise HTTPException(400, "Submission is empty")
+    lang = req.language.strip().lower()
+    if lang not in RUNNERS:
+        supported = ", ".join(sorted(RUNNERS))
+        raise HTTPException(400, f"Unsupported language '{lang}'. Supported: {supported}")
     tests = _ordered_tests(q.id, session)
     if not tests:
         raise HTTPException(400, "Question has no test cases")
     spec = question_to_spec(q, tests)
     try:
-        return grade(spec, req.code)
+        return grade(spec, req.code, language=lang)
     except SandboxError as e:
         raise HTTPException(503, str(e))

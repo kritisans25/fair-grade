@@ -117,6 +117,7 @@ def _compute_similarity_pairs(
                 "candidate_name": attempt_name.get(s.attempt_id, f"Attempt #{s.attempt_id}"),
                 "question_id": aq.question_id,
                 "question_title": q.title,
+                "language": s.language,
                 "code": s.code,
             }
             for s in q_subs
@@ -127,6 +128,7 @@ def _compute_similarity_pairs(
             starter_code=q.starter or "",
             reference_code=q.reference_solution or "",
             threshold=threshold,
+            reference_language=q.reference_language or "python",
         )
         all_pairs.extend(SimilarityPairRead(**p) for p in pairs)
     all_pairs.sort(key=lambda p: p.similarity, reverse=True)

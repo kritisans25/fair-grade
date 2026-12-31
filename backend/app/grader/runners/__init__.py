@@ -2,10 +2,14 @@
 from __future__ import annotations
 
 from .base import CompileError, Runner
+from .cpp import CppRunner
+from .java import JavaRunner
 from .python import PythonRunner
 
 RUNNERS: dict[str, Runner] = {
     "python": PythonRunner(),
+    "cpp": CppRunner(),
+    "java": JavaRunner(),
 }
 
 
@@ -16,5 +20,13 @@ def get_runner(language: str = "python") -> Runner:
     return RUNNERS[language]
 
 
-__all__ = ["CompileError", "Runner", "PythonRunner", "RUNNERS", "get_runner"]
+__all__ = [
+    "CompileError",
+    "Runner",
+    "PythonRunner",
+    "CppRunner",
+    "JavaRunner",
+    "RUNNERS",
+    "get_runner",
+]
 

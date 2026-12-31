@@ -22,6 +22,8 @@ class Runner(ABC):
     id: str
     filename: str
     noop_code: str
+    compile_timeout: float = 15.0
+    needs_exec_tmp: bool = False
 
     def compile_command(self, source_path: str, build_dir: str) -> list[str] | None:
         """Return the compile command, or None if the language has no compile step."""

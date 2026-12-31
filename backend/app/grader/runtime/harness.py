@@ -70,6 +70,19 @@ def _kill_tree(proc: subprocess.Popen, win_job=None) -> None:
         pass
 
 
+def _reap_zombies() -> None:
+    """Reap any reparented zombie children when running as PID 1 in a container."""
+    if os.name != "posix":
+        return
+    while True:
+        try:
+            pid, _ = os.waitpid(-1, os.WNOHANG)
+            if pid <= 0:
+                break
+        except (ChildProcessError, OSError):
+            break
+
+
 def _run_process(cmd: list[str], input_text: str, timeout: float,
                  max_output: int = MAX_OUTPUT_BYTES) -> dict:
     """Run one fresh process with stdin, capped stdout/stderr, and a wall-clock timeout."""
@@ -87,16 +100,17 @@ def _run_process(cmd: list[str], input_text: str, timeout: float,
     out_chunks: list[bytes] = []
     err_chunks: list[bytes] = []
     output_exceeded = threading.Event()
+    timed_out = threading.Event()
+    finished = threading.Event()
+    ready = threading.Event()
+    proc_holder: list[subprocess.Popen | None] = [None]
     win_job = _create_win_job()
 
-    t0 = time.perf_counter()
-    deadline = t0 + timeout
-    proc = subprocess.Popen(cmd, **popen_kwargs)
-    if win_job is not None and win_job[1]:
-        win_job[0].AssignProcessToJobObject(win_job[1], int(proc._handle))
-
     def _write_stdin() -> None:
-        assert proc.stdin is not None
+        ready.wait()
+        proc = proc_holder[0]
+        if proc is None or proc.stdin is None:
+            return
         try:
             if input_bytes:
                 proc.stdin.write(input_bytes)
@@ -110,7 +124,10 @@ def _run_process(cmd: list[str], input_text: str, timeout: float,
                 pass
 
     def _read_stdout() -> None:
-        assert proc.stdout is not None
+        ready.wait()
+        proc = proc_holder[0]
+        if proc is None or proc.stdout is None:
+            return
         total = 0
         try:
             while True:
@@ -127,7 +144,10 @@ def _run_process(cmd: list[str], input_text: str, timeout: float,
             pass
 
     def _read_stderr() -> None:
-        assert proc.stderr is not None
+        ready.wait()
+        proc = proc_holder[0]
+        if proc is None or proc.stderr is None:
+            return
         total = 0
         try:
             while True:
@@ -141,6 +161,15 @@ def _run_process(cmd: list[str], input_text: str, timeout: float,
         except (OSError, ValueError):
             pass
 
+    def _on_timeout() -> None:
+        if not finished.is_set():
+            timed_out.set()
+            proc = proc_holder[0]
+            if proc is not None:
+                _kill_tree(proc, win_job)
+
+    # Pre-allocate threads before spawning the child so a native fork bomb
+    # cannot exhaust --pids-limit before our I/O and timeout threads start.
     in_thread = threading.Thread(target=_write_stdin, daemon=True)
     out_thread = threading.Thread(target=_read_stdout, daemon=True)
     err_thread = threading.Thread(target=_read_stderr, daemon=True)
@@ -148,17 +177,29 @@ def _run_process(cmd: list[str], input_text: str, timeout: float,
     out_thread.start()
     err_thread.start()
 
-    timed_out = threading.Event()
-    finished = threading.Event()
-
-    def _on_timeout() -> None:
-        if not finished.is_set():
-            timed_out.set()
-            _kill_tree(proc, win_job)
-
-    timer = threading.Timer(max(0.0, deadline - time.perf_counter()), _on_timeout)
+    t0 = time.perf_counter()
+    timer = threading.Timer(max(0.0, timeout), _on_timeout)
     timer.daemon = True
     timer.start()
+
+    try:
+        proc = subprocess.Popen(cmd, **popen_kwargs)
+    except Exception:
+        finished.set()
+        timer.cancel()
+        ready.set()
+        if win_job is not None and win_job[1]:
+            win_job[0].CloseHandle(win_job[1])
+        raise
+
+    proc_holder[0] = proc
+    if win_job is not None and win_job[1]:
+        win_job[0].AssignProcessToJobObject(win_job[1], int(proc._handle))
+    ready.set()
+    if timed_out.is_set():
+        _kill_tree(proc, win_job)
+
+    deadline = t0 + timeout
     rusage = None
     try:
         try:
@@ -188,6 +229,7 @@ def _run_process(cmd: list[str], input_text: str, timeout: float,
         err_thread.join(timeout=0.5)
         in_thread.join(timeout=0.5)
     finally:
+        _reap_zombies()
         if win_job is not None and win_job[1]:
             win_job[0].TerminateJobObject(win_job[1], 1)
             win_job[0].CloseHandle(win_job[1])
@@ -308,7 +350,7 @@ def _measure_startup(runner, tmp_root: str, runs: int) -> float:
             fh.write(runner.noop_code)
         compile_cmd = runner.compile_command(noop_src, noop_dir)
         if compile_cmd is not None:
-            _run_process(compile_cmd, "", timeout=15.0)
+            _run_process(compile_cmd, "", timeout=getattr(runner, "compile_timeout", 15.0))
         run_cmd = runner.run_command(noop_src, noop_dir)
         for _ in range(2):
             _run_process(run_cmd, "", timeout=5.0)
@@ -329,28 +371,36 @@ def measure_growth(runner, source_path: str, build_dir: str, tmp_root: str, job:
     gen = ns["gen"]
     rng = random.Random(cfg.get("seed", 1234))
 
+    ref_code = job.get("reference_code") or ""
+    ref_runner = get_runner(job.get("reference_language", "python"))
+    cross_language = bool(ref_code) and ref_runner.id != runner.id
+
     startup = _measure_startup(runner, tmp_root, cfg.get("startup_runs", 10))
+    ref_startup = (
+        _measure_startup(ref_runner, tmp_root, cfg.get("startup_runs", 10))
+        if cross_language
+        else startup
+    )
     run_cmd = runner.run_command(source_path, build_dir)
 
-    ref_code = job.get("reference_code") or ""
     ref_dir = None
     ref_cmd = None
     if ref_code:
         ref_dir = tempfile.mkdtemp(prefix="fg-ref-", dir=tmp_root)
-        ref_src = os.path.join(ref_dir, runner.filename)
+        ref_src = os.path.join(ref_dir, ref_runner.filename)
         with open(ref_src, "w", encoding="utf-8") as fh:
             fh.write(ref_code)
-        comp = runner.compile_command(ref_src, ref_dir)
+        comp = ref_runner.compile_command(ref_src, ref_dir)
         if comp is not None:
-            cres = _run_process(comp, "", timeout=15.0)
-            if cres["status"] != "ok" or runner.detect_compile_error(
+            cres = _run_process(comp, "", timeout=getattr(ref_runner, "compile_timeout", 15.0))
+            if cres["status"] != "ok" or ref_runner.detect_compile_error(
                 cres["returncode"], cres["stdout"], cres["stderr"]
             ) is not None:
                 ref_cmd = None
             else:
-                ref_cmd = runner.run_command(ref_src, ref_dir)
+                ref_cmd = ref_runner.run_command(ref_src, ref_dir)
         else:
-            ref_cmd = runner.run_command(ref_src, ref_dir)
+            ref_cmd = ref_runner.run_command(ref_src, ref_dir)
 
     try:
         ref_bests: list[tuple[int, float]] = []
@@ -373,6 +423,7 @@ def measure_growth(runner, source_path: str, build_dir: str, tmp_root: str, job:
             ref_runs = 0
             stu_runs = 0
             stu_stopped_here = False
+            cur_stu_startup = min([startup] + [sb for _, sb in stu_bests]) if cross_language else startup
 
             for _ in range(cfg["repeats"]):
                 if not ref_done and ref_runs < ref_max_rep:
@@ -389,17 +440,18 @@ def measure_growth(runner, source_path: str, build_dir: str, tmp_root: str, job:
 
                 if not stu_done and not stu_stopped_here and stu_runs < stu_max_rep:
                     sres = _run_process(run_cmd, input_text, timeout=cfg["run_timeout"])
+                    stu_cap_check = max(sres["elapsed"] - cur_stu_startup, 1e-6) if cross_language else sres["elapsed"]
                     if sres["status"] == "timeout":
                         timed_out_at = n
                         stu_stopped_here = True
                         stu_done = True
                     elif sres["status"] == "output_limit":
-                        partial = [{"n": sn, "ms": round(max(sb - startup, 1e-6) * 1000, 4)} for sn, sb in stu_bests]
+                        partial = [{"n": sn, "ms": round(max(sb - cur_stu_startup, 1e-6) * 1000, 4)} for sn, sb in stu_bests]
                         return {"status": "error", "error": "Output limit exceeded (limit 1 MB)", "points": partial}
                     elif sres["status"] == "error":
-                        partial = [{"n": sn, "ms": round(max(sb - startup, 1e-6) * 1000, 4)} for sn, sb in stu_bests]
+                        partial = [{"n": sn, "ms": round(max(sb - cur_stu_startup, 1e-6) * 1000, 4)} for sn, sb in stu_bests]
                         return {"status": "error", "error": _crash_message(sres, f"Crashed at n={n}"), "points": partial}
-                    elif sres["elapsed"] > STU_MAX_SECONDS:
+                    elif stu_cap_check > STU_MAX_SECONDS:
                         stu_stopped_here = True
                         stu_done = True
                     else:
@@ -419,19 +471,25 @@ def measure_growth(runner, source_path: str, build_dir: str, tmp_root: str, job:
             if not stu_stopped_here and stu_best is not None:
                 stu_bests.append((n, stu_best))
 
-            est_startup = min([startup] + [rb for _, rb in ref_bests] + [sb for _, sb in stu_bests])
+            if cross_language:
+                est_ref_startup = min([ref_startup] + [rb for _, rb in ref_bests])
+                est_stu_startup = min([startup] + [sb for _, sb in stu_bests])
+            else:
+                est_startup = min([startup] + [rb for _, rb in ref_bests] + [sb for _, sb in stu_bests])
+                est_ref_startup = est_startup
+                est_stu_startup = est_startup
             if ref_cmd is not None:
-                if not ref_done and ref_best is not None and max(ref_best - est_startup, 1e-6) > REF_STOP_SECONDS:
+                if not ref_done and ref_best is not None and max(ref_best - est_ref_startup, 1e-6) > REF_STOP_SECONDS:
                     ref_done = True
                     break
             else:
                 if stu_stopped_here or stu_best is None:
                     break
-                est_net = max(stu_best - est_startup, 1e-6)
-                reliable_floor_ms = max(2.0, 2.0 * est_startup * 1000.0)
+                est_net = max(stu_best - est_stu_startup, 1e-6)
+                reliable_floor_ms = max(2.0, 2.0 * est_stu_startup * 1000.0)
                 reliable_ns: list[int] = []
                 for rn, rb in reversed(stu_bests):
-                    if max(rb - est_startup, 1e-6) * 1000 < reliable_floor_ms:
+                    if max(rb - est_stu_startup, 1e-6) * 1000 < reliable_floor_ms:
                         break
                     reliable_ns.append(rn)
                 reliable_span = (reliable_ns[0] / reliable_ns[-1]) if len(reliable_ns) >= 2 else 0.0
@@ -442,9 +500,16 @@ def measure_growth(runner, source_path: str, build_dir: str, tmp_root: str, job:
                 break
             n = max(n + 1, round(n * math.sqrt(2)))
 
-        effective_startup = min([startup] + [rb for _, rb in ref_bests] + [sb for _, sb in stu_bests])
+        if cross_language:
+            effective_stu_startup = min([startup] + [sb for _, sb in stu_bests])
+            effective_ref_startup = min([ref_startup] + [rb for _, rb in ref_bests])
+        else:
+            effective_startup = min([startup] + [rb for _, rb in ref_bests] + [sb for _, sb in stu_bests])
+            effective_stu_startup = effective_startup
+            effective_ref_startup = effective_startup
+
         points = [
-            {"n": rn, "ms": round(max(rb - effective_startup, 1e-6) * 1000, 4)}
+            {"n": rn, "ms": round(max(rb - effective_stu_startup, 1e-6) * 1000, 4)}
             for rn, rb in stu_bests
         ]
 
@@ -453,29 +518,41 @@ def measure_growth(runner, source_path: str, build_dir: str, tmp_root: str, job:
         stu_net_ms = None
         if ref_bests:
             ref_within = [
-                (rn, max(rb - effective_startup, 1e-6))
+                (rn, max(rb - effective_ref_startup, 1e-6))
                 for rn, rb in ref_bests
-                if max(rb - effective_startup, 1e-6) <= REF_STOP_SECONDS
+                if max(rb - effective_ref_startup, 1e-6) <= REF_STOP_SECONDS
             ]
-            chosen_ref = ref_within[-1] if ref_within else (ref_bests[0][0], max(ref_bests[0][1] - effective_startup, 1e-6))
+            chosen_ref = (
+                ref_within[-1]
+                if ref_within
+                else (ref_bests[0][0], max(ref_bests[0][1] - effective_ref_startup, 1e-6))
+            )
             n_ref = chosen_ref[0]
             ref_net_ms = round(chosen_ref[1] * 1000, 4)
             for sn, sb in stu_bests:
                 if sn == n_ref:
-                    stu_net_ms = round(max(sb - effective_startup, 1e-6) * 1000, 4)
+                    stu_net_ms = round(max(sb - effective_stu_startup, 1e-6) * 1000, 4)
                     break
 
         n_stu = stu_bests[-1][0] if stu_bests else 0
-        return {
+        out = {
             "status": "ok",
             "points": points,
-            "startup_ms": round(effective_startup * 1000, 4),
+            "startup_ms": round(effective_stu_startup * 1000, 4),
             "timed_out_at": timed_out_at,
             "n_ref": n_ref,
             "n_stu": n_stu,
             "ref_net_ms": ref_net_ms,
             "stu_net_ms": stu_net_ms,
         }
+        if cross_language:
+            out["cross_language"] = True
+            out["ref_startup_ms"] = round(effective_ref_startup * 1000, 4)
+            out["ref_points"] = [
+                {"n": rn, "ms": round(max(rb - effective_ref_startup, 1e-6) * 1000, 4)}
+                for rn, rb in ref_bests
+            ]
+        return out
     finally:
         if ref_dir is not None:
             shutil.rmtree(ref_dir, ignore_errors=True)
@@ -491,7 +568,7 @@ def main() -> None:
     try:
         compile_cmd = runner.compile_command(source_path, build_dir)
         if compile_cmd is not None:
-            comp = _run_process(compile_cmd, "", timeout=15.0)
+            comp = _run_process(compile_cmd, "", timeout=getattr(runner, "compile_timeout", 15.0))
             if comp["status"] == "timeout":
                 report["fatal"] = {"type": "fatal", "kind": "compile",
                                    "error": "Compilation timed out", "line": None}

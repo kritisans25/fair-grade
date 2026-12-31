@@ -99,11 +99,13 @@ def _run_in_sandbox(
     job: dict,
     timeout: float,
     mode: str,
+    needs_exec_tmp: bool = False,
 ) -> dict:
     os.chmod(workdir, 0o755)
     for path in workdir.rglob("*"):
         os.chmod(path, 0o755 if path.is_dir() else 0o644)
 
+    tmpfs_spec = "/tmp:rw,exec,size=64m" if needs_exec_tmp else "/tmp:rw,size=16m"
     container_name: str | None = None
     if mode == "docker":
         container_name = f"fairgrade-{uuid.uuid4().hex}"
@@ -114,7 +116,7 @@ def _run_in_sandbox(
             "--network", "none",
             "--memory", "768m", "--memory-swap", "768m",
             "--cpus", "1", "--pids-limit", "64",
-            "--read-only", "--tmpfs", "/tmp:rw,size=16m",
+            "--read-only", "--tmpfs", tmpfs_spec,
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
             "--user", "65534:65534",
             "-v", f"{workdir}:/work:ro",
@@ -156,7 +158,7 @@ def run_harness(code: str, job: dict) -> dict:
     if mode == "unavailable":
         raise SandboxError(
             f"SANDBOX=docker but the image '{settings.sandbox_image}' is not available. "
-            f"Run: docker pull {settings.sandbox_image}")
+            f"Run: docker build -t {settings.sandbox_image} sandbox")
 
     runner = get_runner(job.get("language", "python"))
     workdir = Path(tempfile.mkdtemp(prefix="fairgrade-"))
@@ -165,7 +167,10 @@ def run_harness(code: str, job: dict) -> dict:
         shutil.copytree(RUNNERS_DIR, workdir / "runners",
                         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         (workdir / runner.filename).write_text(code, encoding="utf-8")
-        return _run_in_sandbox(workdir, "harness.py", job, settings.sandbox_timeout, mode)
+        return _run_in_sandbox(
+            workdir, "harness.py", job, settings.sandbox_timeout, mode,
+            needs_exec_tmp=runner.needs_exec_tmp,
+        )
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
 
@@ -182,7 +187,7 @@ def run_verify(reference_code: str, brute_code: str, job: dict) -> dict:
     if mode == "unavailable":
         raise SandboxError(
             f"SANDBOX=docker but the image '{settings.sandbox_image}' is not available. "
-            f"Run: docker pull {settings.sandbox_image}")
+            f"Run: docker build -t {settings.sandbox_image} sandbox")
 
     workdir = Path(tempfile.mkdtemp(prefix="fairgrade-verify-"))
     try:

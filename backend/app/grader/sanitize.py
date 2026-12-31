@@ -10,11 +10,76 @@ from __future__ import annotations
 
 import ast
 import builtins
+import functools
 import io
 import re
 import tokenize
 
 _BUILTINS = set(dir(builtins))
+
+_CPP_STDLIB = frozenset({
+    "std", "cin", "cout", "cerr", "clog", "endl", "ios", "ios_base", "sync_with_stdio", "tie",
+    "vector", "string", "wstring", "array", "deque", "list", "forward_list",
+    "map", "unordered_map", "multimap", "unordered_multimap",
+    "set", "unordered_set", "multiset", "unordered_multiset",
+    "stack", "queue", "priority_queue", "pair", "tuple", "optional", "variant",
+    "make_pair", "make_tuple", "get", "move", "forward", "swap", "min", "max", "minmax",
+    "sort", "stable_sort", "partial_sort", "nth_element", "reverse", "rotate", "unique",
+    "lower_bound", "upper_bound", "binary_search", "find", "find_if", "count", "count_if",
+    "accumulate", "fill", "copy", "transform", "iota", "next_permutation",
+    "push_back", "emplace_back", "pop_back", "push_front", "emplace_front", "pop_front",
+    "push", "emplace", "pop", "top", "front", "back", "insert", "erase", "clear",
+    "reserve", "resize", "assign", "size", "empty", "length", "capacity", "shrink_to_fit",
+    "begin", "end", "rbegin", "rend", "cbegin", "cend", "data", "at", "substr", "append",
+    "first", "second", "contains", "equal_range", "bucket_count", "rehash",
+    "getline", "stoi", "stol", "stoll", "stod", "to_string",
+    "abs", "labs", "llabs", "fabs", "sqrt", "pow", "log", "log2", "log10", "exp",
+    "floor", "ceil", "round", "gcd", "lcm", "hypot", "clamp",
+    "numeric_limits", "INT_MAX", "INT_MIN", "LLONG_MAX", "LLONG_MIN", "UINT_MAX", "ULLONG_MAX",
+    "size_t", "ssize_t", "ptrdiff_t", "int8_t", "int16_t", "int32_t", "int64_t",
+    "uint8_t", "uint16_t", "uint32_t", "uint64_t", "string_view", "function", "greater", "less",
+    "nullptr", "NULL", "true", "false", "main", "cstdio", "printf", "scanf", "puts", "getchar",
+    "putchar", "memset", "memcpy", "memmove", "strlen", "strcmp", "isdigit", "isalpha", "isalnum",
+    "isspace", "tolower", "toupper", "istream", "ostream", "stringstream", "istringstream",
+    "ostringstream", "bitset", "complex", "shared_ptr", "unique_ptr", "make_unique", "make_shared",
+    "auto", "override", "final", "bool", "char", "int", "long", "short", "float", "double", "void",
+})
+
+_JAVA_STDLIB = frozenset({
+    "java", "javax", "lang", "util", "io", "math", "nio", "text", "regex", "function", "stream",
+    "System", "out", "in", "err", "println", "print", "printf", "format",
+    "Object", "String", "StringBuilder", "StringBuffer", "CharSequence", "Character",
+    "Integer", "Long", "Double", "Float", "Short", "Byte", "Boolean", "Number",
+    "Math", "BigInteger", "BigDecimal", "Arrays", "Collections", "Objects", "Optional",
+    "List", "ArrayList", "LinkedList", "Vector", "Stack",
+    "Map", "HashMap", "TreeMap", "LinkedHashMap", "Entry",
+    "Set", "HashSet", "TreeSet", "LinkedHashSet", "SortedSet", "SortedMap", "NavigableMap", "NavigableSet",
+    "Queue", "Deque", "ArrayDeque", "PriorityQueue", "Iterator", "Iterable", "Comparator", "Comparable",
+    "Scanner", "BufferedReader", "BufferedWriter", "InputStreamReader", "OutputStreamWriter",
+    "PrintWriter", "PrintStream", "StringTokenizer", "StreamTokenizer", "InputStream", "OutputStream",
+    "IOException", "Exception", "RuntimeException", "Throwable", "Error", "IllegalArgumentException",
+    "IndexOutOfBoundsException", "NullPointerException", "NumberFormatException", "Override",
+    "parseInt", "parseLong", "parseDouble", "parseFloat", "parseBoolean", "valueOf",
+    "toString", "toBinaryString", "toHexString", "toCharArray", "toLowerCase", "toUpperCase",
+    "compare", "compareTo", "compareUnsigned", "equals", "equalsIgnoreCase", "hashCode",
+    "max", "min", "abs", "sqrt", "pow", "log", "log10", "exp", "floor", "ceil", "round", "signum",
+    "sort", "binarySearch", "fill", "copyOf", "copyOfRange", "asList", "reverse", "swap", "rotate",
+    "put", "putIfAbsent", "get", "getOrDefault", "computeIfAbsent", "computeIfPresent", "merge",
+    "containsKey", "containsValue", "contains", "add", "addAll", "addFirst", "addLast",
+    "remove", "removeFirst", "removeLast", "removeAll", "retainAll", "clear",
+    "offer", "offerFirst", "offerLast", "poll", "pollFirst", "pollLast", "peek", "peekFirst", "peekLast",
+    "push", "pop", "set", "size", "isEmpty", "length", "charAt", "codePointAt", "codePointCount",
+    "offsetByCodePoints", "substring", "subSequence", "indexOf", "lastIndexOf", "startsWith",
+    "endsWith", "split", "trim", "strip", "replace", "replaceAll", "matches", "join", "chars",
+    "append", "insert", "delete", "deleteCharAt", "reverse", "capacity",
+    "readLine", "read", "nextToken", "hasMoreTokens", "countTokens",
+    "nextInt", "nextLong", "nextDouble", "nextFloat", "nextBoolean", "next", "nextLine",
+    "hasNext", "hasNextInt", "hasNextLong", "hasNextLine", "flush", "close",
+    "keySet", "entrySet", "values", "getKey", "getValue", "setValue", "iterator", "stream",
+    "MAX_VALUE", "MIN_VALUE", "SIZE", "BYTES", "PI", "E",
+    "isDigit", "isLetter", "isLetterOrDigit", "isWhitespace", "isUpperCase", "isLowerCase",
+    "main", "Main",
+})
 
 
 class _Renamer(ast.NodeTransformer):
@@ -96,8 +161,193 @@ def _imported_names(tree: ast.AST) -> set[str]:
     return names
 
 
-def sanitize(code: str, entry: str = "") -> tuple[str, bool]:
+@functools.lru_cache(maxsize=2)
+def _ts_parser(language: str):
+    from tree_sitter import Language, Parser
+
+    if language == "cpp":
+        import tree_sitter_cpp
+
+        return Parser(Language(tree_sitter_cpp.language()))
+    if language == "java":
+        import tree_sitter_java
+
+        return Parser(Language(tree_sitter_java.language()))
+    raise ValueError(f"No tree-sitter parser for language: {language}")
+
+
+def _is_std_qualified_cpp(node) -> bool:
+    """Return True when `node` is part of a `std::...` qualified name (not its template args)."""
+    cur = node
+    while cur.parent is not None:
+        parent = cur.parent
+        if parent.type == "template_argument_list":
+            return False
+        if parent.type == "qualified_identifier":
+            scope = parent.child_by_field_name("scope")
+            name = parent.child_by_field_name("name")
+            if scope is not None and scope.text is not None:
+                scope_txt = scope.text.decode("utf-8", errors="replace").lstrip(":")
+                if scope_txt == "std" or scope_txt.startswith("std::"):
+                    if cur == scope or cur == name:
+                        return True
+        cur = parent
+    return False
+
+
+def _is_java_stdlib_chain(node) -> bool:
+    """Return True when `node` sits inside a `java.*`/`javax.*`/`System.*` reference."""
+    cur = node
+    while cur.parent is not None:
+        parent = cur.parent
+        if parent.type == "argument_list":
+            return False
+        if parent.type in ("scoped_identifier", "field_access"):
+            txt = parent.text.decode("utf-8", errors="replace") if parent.text else ""
+            if txt.startswith(("java.", "javax.", "System.")):
+                return True
+        cur = parent
+    return False
+
+
+def _has_ancestor(node, types: tuple[str, ...]) -> bool:
+    cur = node.parent
+    while cur is not None:
+        if cur.type in types:
+            return True
+        cur = cur.parent
+    return False
+
+
+def _apply_replacements(src: bytes, replacements: list[tuple[int, int, bytes]]) -> str:
+    if not replacements:
+        return src.decode("utf-8", errors="replace")
+    replacements.sort(key=lambda r: (r[0], r[1]))
+    out = bytearray()
+    pos = 0
+    for start, end, repl in replacements:
+        if start < pos:
+            continue
+        out.extend(src[pos:start])
+        out.extend(repl)
+        pos = end
+    out.extend(src[pos:])
+    return out.decode("utf-8", errors="replace")
+
+
+def _string_content_len(text: str) -> int:
+    if text.startswith('"""') and text.endswith('"""') and len(text) >= 6:
+        return len(text) - 6
+    if text.startswith('R"') and text.endswith('"'):
+        lp = text.find("(")
+        rp = text.rfind(")")
+        if lp != -1 and rp > lp:
+            return rp - lp - 1
+    if text.startswith('"') and text.endswith('"') and len(text) >= 2:
+        return len(text) - 2
+    return len(text)
+
+
+def _sanitize_tree_sitter(code: str, language: str, entry: str = "") -> tuple[str, bool]:
+    src = code.encode("utf-8")
+    parser = _ts_parser(language)
+    tree = parser.parse(src)
+    parsed_ok = not tree.root_node.has_error
+
+    keep = set(_CPP_STDLIB if language == "cpp" else _JAVA_STDLIB)
+    if entry:
+        keep.add(entry)
+
+    # First pass: collect declaration kinds so identifiers get fN / cN / vN consistently.
+    kinds: dict[str, str] = {}
+
+    def _collect_decls(node) -> None:
+        if language == "cpp":
+            if node.type == "function_declarator":
+                decl = node.child_by_field_name("declarator")
+                if decl is not None and decl.type == "identifier" and decl.text:
+                    kinds.setdefault(decl.text.decode("utf-8", errors="replace"), "f")
+            elif node.type in ("struct_specifier", "class_specifier", "enum_specifier"):
+                name = node.child_by_field_name("name")
+                if name is not None and name.type == "type_identifier" and name.text:
+                    kinds.setdefault(name.text.decode("utf-8", errors="replace"), "c")
+        elif language == "java":
+            if node.type == "method_declaration":
+                name = node.child_by_field_name("name")
+                if name is not None and name.type == "identifier" and name.text:
+                    kinds.setdefault(name.text.decode("utf-8", errors="replace"), "f")
+            elif node.type in ("class_declaration", "interface_declaration", "enum_declaration", "record_declaration"):
+                name = node.child_by_field_name("name")
+                if name is not None and name.type == "identifier" and name.text:
+                    kinds.setdefault(name.text.decode("utf-8", errors="replace"), "c")
+        for child in node.children:
+            _collect_decls(child)
+
+    _collect_decls(tree.root_node)
+
+    name_map: dict[str, str] = {}
+    counts = {"v": 0, "f": 0, "c": 0}
+
+    def _rename(old: str) -> bytes:
+        if old in keep:
+            return old.encode("utf-8")
+        if old not in name_map:
+            prefix = kinds.get(old, "v")
+            counts[prefix] += 1
+            name_map[old] = f"{prefix}{counts[prefix]}"
+        return name_map[old].encode("utf-8")
+
+    replacements: list[tuple[int, int, bytes]] = []
+    comment_types = {"comment", "line_comment", "block_comment"}
+    string_types = {"string_literal", "raw_string_literal", "text_block"}
+    ident_types = {"identifier", "type_identifier", "field_identifier"}
+    skip_ancestors = (
+        ("preproc_include",) if language == "cpp" else ("import_declaration", "package_declaration")
+    )
+
+    def _walk(node) -> None:
+        ntype = node.type
+        if ntype in comment_types:
+            raw = node.text.decode("utf-8", errors="replace") if node.text else ""
+            repl = b" " if raw.startswith("/*") else b""
+            replacements.append((node.start_byte, node.end_byte, repl))
+            return
+        if _has_ancestor(node, skip_ancestors):
+            return
+        if ntype in string_types:
+            raw = node.text.decode("utf-8", errors="replace") if node.text else ""
+            if _string_content_len(raw) > 12:
+                replacements.append((node.start_byte, node.end_byte, b'"<text>"'))
+            return
+        if ntype in ident_types:
+            if language == "cpp" and _is_std_qualified_cpp(node):
+                return
+            if language == "java" and _is_java_stdlib_chain(node):
+                return
+            if language == "cpp" and ntype == "identifier" and node.parent is not None:
+                if node.parent.type == "using_declaration":
+                    return
+                if node.parent.type == "namespace_definition":
+                    return
+            raw = node.text.decode("utf-8", errors="replace") if node.text else ""
+            if raw and raw not in keep:
+                replacements.append((node.start_byte, node.end_byte, _rename(raw)))
+            return
+        for child in node.children:
+            _walk(child)
+
+    _walk(tree.root_node)
+    result = _apply_replacements(src, replacements)
+    if not parsed_ok:
+        return strip_comments(code, language=language), False
+    return result, True
+
+
+def sanitize(code: str, entry: str = "", language: str = "python") -> tuple[str, bool]:
     """Return (sanitized_code, parsed_ok)."""
+    lang = (language or "python").strip().lower()
+    if lang in ("cpp", "java"):
+        return _sanitize_tree_sitter(code, lang, entry=entry)
     try:
         tree = ast.parse(code)
     except SyntaxError:
@@ -114,8 +364,29 @@ def sanitize(code: str, entry: str = "") -> tuple[str, bool]:
     return ast.unparse(tree), True
 
 
-def strip_comments(code: str) -> str:
+_C_COMMENT_OR_STRING_RE = re.compile(
+    r'("(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|//[^\n]*|/\*[\s\S]*?\*/)'
+)
+
+
+def strip_comments_c_like(code: str) -> str:
+    """Remove `//` and `/* */` comments while preserving string and char literals."""
+    def _repl(match: re.Match[str]) -> str:
+        text = match.group(0)
+        if text.startswith("//"):
+            return ""
+        if text.startswith("/*"):
+            return " "
+        return text
+
+    return _C_COMMENT_OR_STRING_RE.sub(_repl, code)
+
+
+def strip_comments(code: str, language: str = "python") -> str:
     """Best-effort comment removal for code that does not parse."""
+    lang = (language or "python").strip().lower()
+    if lang in ("cpp", "java"):
+        return strip_comments_c_like(code)
     try:
         out = []
         for tok in tokenize.generate_tokens(io.StringIO(code).readline):
